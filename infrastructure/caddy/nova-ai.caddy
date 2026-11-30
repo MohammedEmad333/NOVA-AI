@@ -1,0 +1,17 @@
+nova-ai.edubridge.win {
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+    }
+    request_body {
+        max_size 64KB
+    }
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8201
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8200
+    }
+}

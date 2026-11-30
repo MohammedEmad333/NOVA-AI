@@ -1,0 +1,270 @@
+"""Run only against disposable services migrated to head."""
+
+import secrets
+import time
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sql
+from fastapi.testclient import TestClient
+from nova import gateway
+from nova import schema_v1 as s
+from nova.main import app, engine
+from nova.security import digest, unseal
+
+
+@pytest.fixture
+def client():
+    with TestClient(
+        app, base_url="https://testserver", headers={"X-Nova-Request": "1"}
+    ) as c:
+        yield c
+
+
+def account(c):
+    email = str(uuid4()) + "@example.invalid"
+    data = {"email": email, "password": secrets.token_urlsafe(18)}
+    result = c.post("/api/accounts", json=data)
+    assert result.status_code == 201, result.text
+    user = result.json()["id"]
+    assert c.post("/api/sessions", json=data).is_success
+    return user, data
+
+
+@pytest.fixture
+def tenant(client):
+    return account(client)[0]
+
+
+def add(c, key=None):
+    raw = key or secrets.token_urlsafe(30)
+    result = c.post(
+        "/api/credentials", json={"label": "Personal", "provider": "groq", "key": raw}
+    )
+    assert result.status_code == 201, result.text
+    return result.json()["id"], raw
+
+
+def test_session(client, tenant):
+    assert client.get("/api/credentials").is_success
+    assert client.get("/api/admin/audit").status_code == 403
+    assert client.delete("/api/sessions").is_success
+    assert client.get("/api/credentials").status_code == 401
+
+
+def test_health(client):
+    for path in ("live", "ready"):
+        assert client.get("/api/health/" + path).is_success
+
+
+def test_tenants(client, tenant):
+    ident, _ = add(client)
+    chat = client.post("/api/conversations", json={"title": "Private"}).json()["id"]
+    account(client)
+    for resource in ("credentials", "conversations"):
+        assert client.get("/api/" + resource).json() == []
+    for path in ("credentials/" + ident, "conversations/" + chat):
+        assert client.delete("/api/" + path).status_code == 404
+    assert client.get("/api/conversations/" + chat + "/messages").status_code == 404
+    assert client.post("/api/credentials/" + ident + "/test").status_code == 404
+    assert (
+        client.put(
+            "/api/credentials/" + ident, json={"key": "replacement", "label": "x"}
+        ).status_code
+        == 404
+    )
+
+
+def test_storage(client, tenant, caplog):
+    caplog.set_level("INFO")
+    ident, raw = add(client)
+    with engine.connect() as db:
+        row = db.execute(
+            sql.select(s.credentials).where(s.credentials.c.id == ident)
+        ).one()
+        assert raw.encode() not in row.sealed and unseal(row) == raw
+        from types import SimpleNamespace
+
+        from cryptography.exceptions import InvalidTag
+
+        with pytest.raises(InvalidTag):
+            unseal(SimpleNamespace(**(dict(row._mapping) | {"owner": "elsewhere"})))
+    assert raw not in client.get("/api/credentials").text
+    assert raw not in client.post("/api/credentials", json={"bad": raw}).text
+    assert client.put(
+        "/api/credentials/" + ident, json={"label": "new", "key": "new-test-value"}
+    ).is_success
+    assert client.delete("/api/credentials/" + ident).status_code == 204
+    assert client.post("/api/credentials/" + ident + "/test").status_code == 404
+    assert raw not in caplog.text
+    with engine.connect() as db:
+        assert (
+            db.scalar(sql.select(s.credentials.c.id).where(s.credentials.c.id == ident))
+            is None
+        )
+
+
+def test_csrf_and_files(client):
+    assert (
+        client.post(
+            "/api/accounts", headers={"Origin": "https://foreign.invalid"}, json={}
+        ).status_code
+        == 403
+    )
+    assert client.post("/api/accounts", content=b"x" * 65537).status_code == 413
+    assert client.post("/api/accounts", files={"f": ("x.txt", b"x")}).status_code == 415
+
+
+def test_inference(client, tenant, monkeypatch):
+    from httpx import Request, Response
+
+    ident, raw = add(client)
+    chat = client.post("/api/conversations", json={"title": "Chat"}).json()["id"]
+    model = str(uuid4())
+    with engine.begin() as db:
+        db.execute(
+            s.providers.update().where(s.providers.c.id == "groq").values(enabled=True)
+        )
+        db.execute(
+            s.models.insert().values(
+                id=model,
+                provider="groq",
+                remote_id=model,
+                capabilities=["chat"],
+                pricing="unknown",
+                available=True,
+            )
+        )
+    calls = []
+    code = 200
+
+    def mock(self, method, url, **kwargs):
+        if method == "GET":
+            assert kwargs["headers"]["Authorization"] == "Bearer " + raw
+            payload = {"data": [{"id": model}]}
+        else:
+            assert kwargs["json"]["api_key"] == raw
+            assert (
+                kwargs["json"]["disable_fallbacks"]
+                and kwargs["json"]["model"] == "groq/" + model
+            )
+            payload = {
+                "choices": [{"message": {"content": "hello"}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+            }
+        calls.append(method)
+        return Response(
+            code,
+            json=payload if code == 200 else {"detail": raw},
+            request=Request(method, url),
+        )
+
+    # Patch the upstream client's constructor only; TestClient also subclasses httpx.Client.
+    import httpx
+
+    class Upstream(httpx.Client):
+        request = mock
+
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        gateway, "httpx", SimpleNamespace(Client=Upstream, HTTPError=httpx.HTTPError)
+    )
+    path = "/api/conversations/" + chat + "/messages"
+    args = {"credential_id": ident, "model_id": model, "content": "hi"}
+    assert (
+        client.post(path, json=args | {"credential_id": "missing"}).status_code == 404
+        and calls == []
+    )
+    assert client.post("/api/credentials/" + ident + "/test").json() == {
+        "models": [model]
+    }
+    assert client.post(path, json=args).json()["content"] == "hello"
+    assert [r["role"] for r in client.get(path).json()] == ["user", "assistant"]
+    assert client.get(path + "?offset=1&limit=1").json()[0]["content"] == "hello"
+    for code, expected in [(401, 422), (429, 429), (503, 502)]:
+        result = client.post(path, json=args)
+        assert result.status_code == expected and raw not in result.text
+    usage = client.get("/api/usage").json()
+    assert len(usage) == 4
+    ok = next(r for r in usage if r["status"] == "ok")
+    assert (ok["input_tokens"], ok["output_tokens"]) == (3, 2)
+    assert all(r["owner"] == tenant and r["provider"] == "groq" for r in usage)
+    assert client.delete("/api/conversations/" + chat).status_code == 204
+    with engine.connect() as db:
+        assert not db.scalar(
+            sql.select(s.messages.c.id).where(s.messages.c.conversation == chat)
+        )
+
+
+def test_recovery(client, tenant):
+    token = secrets.token_urlsafe(32)
+    with engine.begin() as db:
+        db.execute(
+            s.tokens.insert().values(
+                id=digest(token),
+                owner=tenant,
+                purpose="recover",
+                expires=int(time.time()) + 60,
+            )
+        )
+    data = {"token": token, "password": secrets.token_urlsafe(20)}
+    assert client.post("/api/accounts/redeem", json=data).is_success
+    assert client.post("/api/accounts/redeem", json=data).status_code == 422
+    assert client.get("/api/usage").status_code == 401
+
+
+def test_auth_throttle(client):
+    body = {
+        "email": str(uuid4()) + "@example.invalid",
+        "password": "wrong-password-for-test",
+    }
+    for _ in range(12):
+        assert client.post("/api/sessions", json=body).status_code == 401
+    assert client.post("/api/sessions", json=body).status_code == 429
+
+
+def test_admin_registry_and_disablement(client, tenant):
+    with engine.begin() as db:
+        db.execute(s.users.update().where(s.users.c.id == tenant).values(role="admin"))
+    other = TestClient(
+        app, base_url="https://testserver", headers={"X-Nova-Request": "1"}
+    )
+    target, data = account(other)
+    assert (
+        client.put("/api/admin/providers/gemini", json={"enabled": True}).status_code
+        == 422
+    )
+    assert client.put("/api/admin/providers/groq", json={"enabled": True}).is_success
+    ident = str(uuid4())
+    spec = {
+        "remote_id": ident,
+        "provider": "groq",
+        "capabilities": ["chat"],
+        "available": True,
+    }
+    assert client.put("/api/admin/models/" + ident, json=spec).is_success
+    assert (
+        next(r for r in other.get("/api/models").json() if r["id"] == ident)["pricing"]
+        == "unknown"
+    )
+    assert client.put("/api/admin/users/" + target, json={"enabled": False}).is_success
+    assert other.get("/api/credentials").status_code == 401
+    assert other.post("/api/sessions", json=data).status_code == 401
+    assert client.get("/api/admin/usage").is_success
+    assert any(
+        r["action"] == "user.status.updated"
+        for r in client.get("/api/admin/audit").json()
+    )
+    assert client.get("/api/admin/users").is_success
+
+
+def test_mobile_bearer(client):
+    _, data = account(client)
+    result = client.post("/api/mobile/sessions", json=data)
+    assert result.status_code == 200
+    client.cookies.clear()
+    client.headers["Authorization"] = "Bearer " + result.json()["token"]
+    assert client.get("/api/providers").is_success
+    assert client.delete("/api/sessions").is_success
+    assert client.get("/api/providers").status_code == 401

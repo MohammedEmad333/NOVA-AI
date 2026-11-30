@@ -1,0 +1,10 @@
+analyzer:
+  errors:
+    unused_import: error
+  exclude:
+    - build/**
+    - android/**
+linter:
+  rules:
+    - avoid_print
+    - use_build_context_synchronously

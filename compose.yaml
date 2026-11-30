@@ -1,0 +1,111 @@
+name: nova-ai
+x-service: &service
+  restart: "no"
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: {max-size: "5m", max-file: "2"}
+x-api-env: &api-env
+  DATABASE_URL: postgresql+psycopg://nova:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db/nova
+  REDIS_URL: redis://redis:6379/0
+services:
+  capacity:
+    <<: *service
+    image: python:3.12-slim
+    mem_limit: 64m
+    network_mode: none
+    volumes: [./infrastructure/docker/capacity.py:/check.py:ro]
+    command: ["python","/check.py"]
+  db:
+    <<: *service
+    image: postgres:16-bookworm
+    mem_limit: 512m
+    networks: [data]
+    depends_on: {capacity: {condition: service_completed_successfully}}
+    environment:
+      POSTGRES_USER: nova
+      POSTGRES_DB: nova
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      NOVA_DB_PASSWORD: ${NOVA_DB_PASSWORD:?set NOVA_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/postgres/10-runtime-role.sh:/docker-entrypoint-initdb.d/10-runtime-role.sh:ro
+    healthcheck:
+      test: ["CMD","pg_isready","-U","nova","-d","nova"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    mem_limit: 128m
+    networks: [data]
+    depends_on: {capacity: {condition: service_completed_successfully}}
+    command: ["redis-server","--save","","--appendonly","no","--maxmemory","80mb","--maxmemory-policy","noeviction"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  migrate:
+    <<: *service
+    build: services/api
+    mem_limit: 192m
+    networks: [data]
+    depends_on: {db: {condition: service_healthy}}
+    environment: *api-env
+    command: ["alembic","upgrade","head"]
+  gateway:
+    <<: *service
+    build: services/ai-router
+    mem_limit: 768m
+    networks: [gateway, egress]
+    depends_on: {capacity: {condition: service_completed_successfully}}
+    environment:
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
+    logging: {driver: none}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness',timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+  api:
+    <<: *service
+    build: services/api
+    mem_limit: 512m
+    networks: [data, gateway, edge]
+    ports: ["127.0.0.1:8201:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      gateway: {condition: service_healthy}
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql+psycopg://nova_runtime:${NOVA_DB_PASSWORD:?set NOVA_DB_PASSWORD}@db/nova
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://nova-ai.edubridge.win}
+      NOVA_MASTER_KEY: ${NOVA_MASTER_KEY:?set NOVA_MASTER_KEY}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/ready',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  web:
+    <<: *service
+    build: {context: ., dockerfile: apps/web/Dockerfile}
+    mem_limit: 384m
+    networks: [web]
+    ports: ["127.0.0.1:8200:3000"]
+    depends_on: {api: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes: {pgdata: {}}
+networks:
+  data: {internal: true}
+  gateway: {internal: true}
+  egress: {}
+  edge: {}
+  web: {}

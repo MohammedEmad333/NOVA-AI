@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -eu
+psql --set=ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
+\getenv runtime_password NOVA_DB_PASSWORD
+CREATE ROLE nova_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'runtime_password';
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT CONNECT ON DATABASE nova TO nova_runtime;
+GRANT USAGE ON SCHEMA public TO nova_runtime;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nova_runtime;
+SQL
