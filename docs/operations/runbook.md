@@ -26,7 +26,7 @@ Start an isolated API with the restored database and matching key. Verify user a
 
 ## Account operations
 
-Provision the first admin by verifying the email and user ID out of band and updating only that account's role in the NOVA database. The public API cannot promote roles. Operator-triggered mail runs inside a trusted API environment using `python -m nova.mail verify <email>` or `python -m nova.mail recover <email>`. Supply SMTP credentials securely. The recipient redeems the one-use code via /api/accounts/redeem within 15 minutes. The recovery flow revokes prior sessions. Automated email delivery and UI redemption are outstanding.
+Confirm the intended account and its verified email out of band. Use the migration-owner command in the [deployment guide](../deployment/yalla.md) to claim the one-time administrator bootstrap. The mail worker delivers verification and recovery codes. The recipient uses the account screen to redeem a code and set a password. Recovery revokes prior sessions.
 
 ## Incident containment
 

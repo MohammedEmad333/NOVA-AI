@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api } from "../../../packages/api-client";
+import Thread from "./thread";
+import Recovery from "./recovery";
 type Key = { id: string; label: string; provider: string };
 export default function Home() {
   const [ar, setAr] = useState(false),
@@ -11,6 +13,7 @@ export default function Home() {
     [signup, setSignup] = useState(false),
     [edit, setEdit] = useState<Key | null>(null);
   const t = (en: string, arabic: string) => (ar ? arabic : en);
+  const [chat,setChat]=useState(true),[dark,setDark]=useState(false),[probe,setProbe]=useState<{id:string;models:string[]}|null>(null);
   async function refresh() {
     const [k, p] = await Promise.all([
       api<Key[]>("credentials"),
@@ -44,10 +47,10 @@ export default function Home() {
     setAr(!ar);
   }
   return (
-    <main>
+    <main className={dark?"nova dark":"nova"}>
       <header>
         <strong>NOVA AI</strong>
-        <button onClick={language}>{ar ? "English" : "العربية"}</button>
+        <button aria-label={t("Change theme","تغيير المظهر")} onClick={()=>setDark(!dark)}>{dark?"☀":"☾"}</button><button onClick={language}>{ar ? "English" : "العربية"}</button>
       </header>
       {keys === null ? (
         <section>
@@ -65,7 +68,7 @@ export default function Home() {
                   email: f.get("email"),
                   password: f.get("password"),
                 };
-                if (signup) await api("accounts", "POST", body);
+                if (signup) {await api("accounts", "POST", body);setSignup(false);setStatus(t("Check your email and confirm the code before signing in.","تحقق من بريدك وأكد الرمز قبل الدخول."));return;}
                 await api("sessions", "POST", body);
                 await refresh();
               });
@@ -98,8 +101,9 @@ export default function Home() {
               ? t("Use an existing account", "لدي حساب")
               : t("Create an account", "إنشاء حساب")}
           </button>
+          <Recovery ar={ar}/>
         </section>
-      ) : (
+      ) : chat ? <Thread credentials={keys} ar={ar} settings={()=>setChat(false)}/> : (
         <section>
           <button
             onClick={() =>
@@ -112,6 +116,7 @@ export default function Home() {
           >
             {t("Sign out", "خروج")}
           </button>
+          <button onClick={()=>setChat(true)}>{t("Chat","المحادثات")}</button>
           <h1>{t("Provider credentials", "مفاتيح المزوّدين")}</h1>
           <p>
             {t(
@@ -131,6 +136,7 @@ export default function Home() {
                         "credentials/" + k.id + "/test",
                         "POST",
                       );
+                      setProbe({id:k.id,models:result.models});
                       setStatus(
                         t("Models returned", "عدد النماذج") +
                           " " +
@@ -160,6 +166,9 @@ export default function Home() {
               </li>
             ))}
           </ul>
+          {probe&&<form onSubmit={e=>{e.preventDefault();const model=new FormData(e.currentTarget).get("model");void run(async()=>{await api("credentials/"+probe.id+"/verify-model","POST",{model});setStatus(t("Model verified for this key","تم التحقق من النموذج لهذا المفتاح"));setProbe(null)})}}>
+            <label>{t("Discovered models","النماذج المكتشفة")}<select name="model">{probe.models.map(m=><option key={m}>{m}</option>)}</select></label>
+            <button disabled={busy||!probe.models.length}>{t("Verify model · sends a one-token request","تحقق من النموذج · يرسل طلبًا برمز واحد")}</button></form>}
           <form
             key={edit?.id ?? "new"}
             onSubmit={(e) => {
@@ -201,7 +210,7 @@ export default function Home() {
               />
             </label>
             <label>
-              {t("New API key", "مفتاح API جديد")}
+              {t("New API key (Cloudflare: account ID:token)", "مفتاح API جديد (Cloudflare: معرّف الحساب:الرمز)")}
               <input type="password" name="key" autoComplete="off" required />
             </label>
             <button disabled={busy}>{t("Save key", "حفظ المفتاح")}</button>
@@ -211,6 +220,7 @@ export default function Home() {
               </button>
             )}
           </form>
+          <details><summary>{t("Delete account","حذف الحساب")}</summary><form onSubmit={e=>{e.preventDefault();const password=new FormData(e.currentTarget).get("password");if(confirm(t("Permanently delete account and conversations?","حذف الحساب والمحادثات نهائيًا؟")))void run(async()=>{await api("accounts/delete","POST",{password});setKeys(null);setProbe(null)})}}><label>{t("Password","كلمة المرور")}<input type="password" name="password" required/></label><button>{t("Delete account","حذف الحساب")}</button></form></details>
         </section>
       )}
       <p role="status">{status.replaceAll("_", " ")}</p>

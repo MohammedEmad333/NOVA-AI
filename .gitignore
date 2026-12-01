@@ -19,3 +19,4 @@ node_modules/
 build/
 local.properties
 .gradle/
+test-results/

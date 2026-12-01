@@ -6,7 +6,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import redis
 import sqlalchemy as sql
@@ -14,12 +14,13 @@ from argon2.exceptions import VerificationError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from . import contracts as dto
 from . import schema_v1 as s
+from . import turns
 from .gateway import adapters
 from .security import cipher, digest, dummy, hasher, seal, unseal
 
@@ -166,6 +167,7 @@ class Chat(Input):
 
 
 class Prompt(Input):
+    request_id: UUID | None = None
     credential_id: str = Field(max_length=64)
     model_id: str | None = Field(default=None, max_length=128)
     content: str = Field(min_length=1, max_length=12000)
@@ -197,6 +199,7 @@ def current(req: Request):
                     s.sessions.c.id == digest(token),
                     s.sessions.c.expires > now(),
                     s.users.c.active.is_(True),
+                    s.users.c.verified.is_(True),
                 )
             ).one_or_none()
             if token
@@ -221,7 +224,10 @@ def auth_limit(req, email):
 
 @app.post("/api/accounts", status_code=201, response_model=dto.Identifier)
 def register(body: Login, req: Request):
+    if os.getenv("REGISTRATION_OPEN") != "1":
+        raise HTTPException(503, "registration_closed")
     auth_limit(req, body.email)
+    limit("registration", req.client.host, 8, 3600)
     ident = uid()
     try:
         with engine.begin() as db:
@@ -230,11 +236,11 @@ def register(body: Login, req: Request):
                     id=ident,
                     email=body.email.lower(),
                     password=hasher.hash(body.password.get_secret_value()),
-                    role="user",
                     active=True,
                     verified=False,
                 )
             )
+            queue_mail(db, ident, "verify")
             audit(db, ident, "account.created")
     except IntegrityError:
         raise HTTPException(409, "account_unavailable") from None
@@ -257,6 +263,8 @@ def login(body, req):
             raise HTTPException(401, "invalid_login") from None
         if not user or not user.active:
             raise HTTPException(401, "invalid_login")
+        if not user.verified:
+            raise HTTPException(403, "verification_required")
         token = secrets.token_urlsafe(32)
         db.execute(
             s.sessions.delete().where(
@@ -314,7 +322,7 @@ def ready():
     try:
         with engine.connect() as db:
             if (
-                db.scalar(sql.text("select version_num from alembic_version")) != "0001"
+                db.scalar(sql.text("select version_num from alembic_version")) != "0002"
                 or not cache.ping()
             ):
                 raise RuntimeError()
@@ -382,12 +390,27 @@ def replace_key(ident: str, body: Key, user=Depends(current)):
                 sealed=seal(body.key.get_secret_value(), user.id, row.provider, ident),
             )
         )
+        db.execute(
+            sql.text("DELETE FROM credential_models WHERE credential=:id"),
+            {"id": ident},
+        )
         audit(db, user.id, "credential.updated")
     return {"id": ident}
 
 
 def remove(table, user, ident, event):
     with engine.begin() as db:
+        if table is s.chats:
+            db.execute(
+                sql.select(s.users.c.id).where(s.users.c.id == user).with_for_update()
+            )
+            if db.scalar(
+                sql.text(
+                    "SELECT 1 FROM turns WHERE owner=:owner AND conversation=:chat AND state='running' AND started>:cut LIMIT 1"
+                ),
+                {"owner": user, "chat": ident, "cut": now() - 120},
+            ):
+                raise HTTPException(409, "conversation_busy")
         if not db.execute(
             table.delete().where(table.c.owner == user, table.c.id == ident)
         ).rowcount:
@@ -428,15 +451,73 @@ def providers(user=Depends(current)):
         return rows(db, sql.select(s.providers).order_by(s.providers.c.id))
 
 
+class Candidate(Input):
+    model: str = Field(min_length=1, max_length=180)
+
+
+@app.post("/api/credentials/{ident}/verify-model")
+def verify_model(ident: str, body: Candidate, user=Depends(current)):
+    from sqlalchemy.dialects.postgresql import insert
+
+    from .providers import MODEL
+
+    if not MODEL.fullmatch(body.model) or ".." in body.model:
+        raise HTTPException(422, "invalid_model")
+    limit("verify-model", user.id, 10)
+    with engine.connect() as db:
+        row = owned(db, s.credentials, user.id, ident)
+        impl = adapter(db, row)
+    secret = unseal(row)
+    if body.model not in impl.catalog(secret):
+        raise HTTPException(422, "model_unavailable")
+    impl.infer(
+        secret, body.model, [{"role": "user", "content": "Reply OK"}], max_tokens=1
+    )
+    with engine.begin() as db:
+        current_key = db.execute(
+            sql.select(s.credentials)
+            .where(s.credentials.c.owner == user.id, s.credentials.c.id == ident)
+            .with_for_update()
+        ).first()
+        if not current_key or current_key.sealed != row.sealed:
+            raise HTTPException(409, "credential_changed")
+        stmt = insert(s.models).values(
+            id=uid(),
+            provider=row.provider,
+            remote_id=body.model,
+            capabilities=["chat"],
+            pricing="unknown",
+            available=True,
+        )
+        db.execute(
+            stmt.on_conflict_do_nothing(index_elements=["provider", "remote_id"])
+        )
+        model = db.scalar(
+            sql.select(s.models.c.id).where(
+                s.models.c.provider == row.provider, s.models.c.remote_id == body.model
+            )
+        )
+        db.execute(
+            sql.text(
+                "INSERT INTO credential_models(credential,model,verified) VALUES(:key,:model,:stamp) ON CONFLICT (credential,model) DO UPDATE SET verified=excluded.verified"
+            ),
+            {"key": ident, "model": model, "stamp": now()},
+        )
+    return {"id": model}
+
+
 @app.get("/api/models", response_model=list[dto.Model])
-def models(user=Depends(current)):
+def models(credential_id: str | None = None, user=Depends(current)):
     with engine.connect() as db:
         return rows(
             db,
-            sql.select(s.models)
-            .join(s.providers)
-            .where(s.providers.c.enabled, s.models.c.available)
-            .order_by(s.models.c.id),
+            sql.text("""SELECT m.*, c.id AS credential_id,cm.verified AS last_verified,cm.streaming,
+            CASE WHEN c.provider='cloudflare' THEN 'account_id:token' ELSE 'api_key' END AS credential_type
+            FROM models m JOIN credential_models cm ON cm.model=m.id JOIN credentials c ON c.id=cm.credential
+            JOIN providers p ON p.id=c.provider WHERE c.owner=:owner AND p.enabled AND m.available AND m.provider=c.provider
+            AND cm.verified>:cutoff AND (CAST(:key AS text) IS NULL OR c.id=:key) ORDER BY m.remote_id,c.id""").bindparams(
+                owner=user.id, key=credential_id, cutoff=now() - 86400
+            ),
         )
 
 
@@ -489,6 +570,7 @@ def history(
                 s.messages.c.id,
                 s.messages.c.role,
                 s.messages.c.content,
+                sql.literal_column("outcome"),
                 s.messages.c.created,
             )
             .where(s.messages.c.owner == user.id, s.messages.c.conversation == ident)
@@ -500,87 +582,10 @@ def history(
 
 @app.post("/api/conversations/{ident}/messages")
 def complete(ident: str, body: Prompt, user=Depends(current), stream: bool = False):
-    limit("inference", user.id, 12)
-    with engine.connect() as db:
-        owned(db, s.chats, user.id, ident)
-        key = owned(db, s.credentials, user.id, body.credential_id)
-        impl = adapter(db, key)
-        query = sql.select(s.models).where(
-            s.models.c.provider == key.provider, s.models.c.available
-        )
-        if body.model_id is not None:
-            query = query.where(s.models.c.id == body.model_id)
-        model = db.execute(query.order_by(s.models.c.id).limit(1)).first()
-        if model is None:
-            raise HTTPException(409, "model_unavailable")
-        past = (
-            db.execute(
-                sql.select(s.messages.c.role, s.messages.c.content)
-                .where(
-                    s.messages.c.owner == user.id, s.messages.c.conversation == ident
-                )
-                .order_by(s.messages.c.created.desc(), s.messages.c.id.desc())
-                .limit(12)
-            )
-            .mappings()
-            .all()
-        )
-    messages = [dict(m) for m in reversed(past)] + [
-        {"role": "user", "content": body.content}
-    ]
-    start = time.monotonic()
-    inp = out = None
-    status = "ok"
-    try:
-        answer, inp, out = impl.infer(unseal(key), model.remote_id, messages)
-    except HTTPException as exc:
-        status = exc.detail
-        raise
-    except Exception:
-        status = "credential_or_gateway_unavailable"
-        raise HTTPException(503, status) from None
-    finally:
-        with engine.begin() as db:
-            db.execute(
-                s.usage.insert().values(
-                    id=uid(),
-                    owner=user.id,
-                    provider=key.provider,
-                    model=model.id,
-                    latency_ms=int((time.monotonic() - start) * 1000),
-                    input_tokens=inp,
-                    output_tokens=out,
-                    status=status,
-                    created=now(),
-                )
-            )
-    with engine.begin() as db:
-        owned(db, s.chats, user.id, ident)
-        stamp = time.time_ns() // 1000
-        for n, (role, content) in enumerate(
-            [("user", body.content), ("assistant", answer)]
-        ):
-            db.execute(
-                s.messages.insert().values(
-                    id=uid(),
-                    owner=user.id,
-                    conversation=ident,
-                    role=role,
-                    content=content,
-                    created=stamp + n,
-                )
-            )
-    if stream:
-        return StreamingResponse(
-            iter(
-                [
-                    "event: message\ndata: " + json.dumps({"content": answer}) + "\n\n",
-                    "event: done\ndata: {}\n\n",
-                ]
-            ),
-            media_type="text/event-stream",
-        )
-    return {"content": answer, "model_id": model.id}
+    if stream and not body.request_id:
+        raise HTTPException(422, "request_id_required")
+    turn = turns.reserve(engine, user.id, ident, body, owned, adapter, limit)
+    return turns.streamed(engine, turn) if stream else turns.buffered(engine, turn)
 
 
 @app.get("/api/usage", response_model=list[dto.Usage])
@@ -594,8 +599,6 @@ def usage(user=Depends(current), offset: int = Query(0, ge=0)):
             .limit(100)
             .offset(offset),
         )
-
-
 
 
 class ModelSpec(Input):
@@ -634,6 +637,13 @@ def configure_model(ident: str, body: ModelSpec, user=Depends(admin)):
     ):
         raise HTTPException(422, "invalid_model")
     with engine.begin() as db:
+        previous = db.execute(
+            sql.select(s.models).where(s.models.c.id == ident).with_for_update()
+        ).first()
+        if previous and (
+            previous.provider != body.provider or previous.remote_id != body.remote_id
+        ):
+            raise HTTPException(409, "model_identity_immutable")
         stmt = insert(s.models).values(id=ident, **body.model_dump())
         db.execute(
             stmt.on_conflict_do_update(index_elements=["id"], set_=body.model_dump())
@@ -720,13 +730,103 @@ def redeem(body: Redeem, req: Request):
         ).first()
         if not item:
             raise HTTPException(422, "invalid_token")
-        if item.purpose == "verify":
-            values = {"verified": True}
-        elif item.purpose == "recover" and body.password:
-            values = {"password": hasher.hash(body.password.get_secret_value())}
-            db.execute(s.sessions.delete().where(s.sessions.c.owner == item.owner))
-        else:
+        account = db.execute(
+            sql.select(s.users.c.verified)
+            .where(s.users.c.id == item.owner, s.users.c.active)
+            .with_for_update()
+        ).first()
+        if (
+            not account
+            or not body.password
+            or (item.purpose == "verify") == account.verified
+        ):
             raise HTTPException(422, "invalid_request")
+        values = {
+            "password": hasher.hash(body.password.get_secret_value()),
+            "verified": True,
+        }
+        db.execute(s.sessions.delete().where(s.sessions.c.owner == item.owner))
+        db.execute(s.tokens.delete().where(s.tokens.c.owner == item.owner))
+        db.execute(
+            sql.text("DELETE FROM mail_queue WHERE owner=:id"), {"id": item.owner}
+        )
         db.execute(s.users.update().where(s.users.c.id == item.owner).values(**values))
         audit(db, item.owner, "account." + item.purpose)
     return {"ok": True}
+
+
+def queue_mail(db, owner, purpose):
+    db.execute(
+        sql.text(
+            "INSERT INTO mail_queue VALUES(:owner,:purpose,0,:now) ON CONFLICT(owner,purpose) DO UPDATE SET attempts=0,eligible=excluded.eligible"
+        ),
+        {"owner": owner, "purpose": purpose, "now": now()},
+    )
+
+
+class MailRequest(Input):
+    email: str = Field(min_length=3, max_length=254)
+    purpose: Literal["verify", "recover"]
+
+
+@app.post("/api/accounts/request-code", status_code=202)
+def request_code(body: MailRequest, req: Request):
+    auth_limit(req, body.email)
+    limit("mail", body.email.lower(), 3, 900)
+    with engine.begin() as db:
+        user = db.execute(
+            sql.select(s.users).where(
+                s.users.c.email == body.email.lower(), s.users.c.active
+            )
+        ).first()
+        if user and ((body.purpose == "verify") != user.verified):
+            queue_mail(db, user.id, body.purpose)
+    return {"accepted": True}
+
+
+class ConfirmPassword(Input):
+    password: SecretStr = Field(min_length=12, max_length=128)
+
+
+@app.post("/api/accounts/delete", status_code=204)
+def delete_account(body: ConfirmPassword, user=Depends(current)):
+    limit("delete", user.id, 4, 900)
+    with engine.begin() as db:
+        row = db.execute(
+            sql.select(s.users).where(s.users.c.id == user.id).with_for_update()
+        ).one()
+        if row.role == "admin":
+            raise HTTPException(403, "operator_required")
+        try:
+            hasher.verify(row.password, body.password.get_secret_value())
+        except VerificationError:
+            raise HTTPException(403, "password_required") from None
+        db.execute(s.users.delete().where(s.users.c.id == user.id))
+    return Response(status_code=204)
+
+
+class Policy(Input):
+    user_rpm: int = Field(ge=1, le=300)
+    provider_rpm: int = Field(ge=1, le=3000)
+    concurrent: int = Field(ge=1, le=8)
+
+
+@app.put("/api/admin/limits")
+def update_limits(body: Policy, user=Depends(admin)):
+    with engine.begin() as db:
+        db.execute(
+            sql.text(
+                "UPDATE request_policy SET user_rpm=:user_rpm, provider_rpm=:provider_rpm, concurrent=:concurrent"
+            ),
+            body.model_dump(),
+        )
+        audit(db, user.id, "limits.updated")
+    return body
+
+
+@app.delete("/api/sessions/all")
+def revoke_sessions(user=Depends(current)):
+    with engine.begin() as db:
+        db.execute(s.sessions.delete().where(s.sessions.c.owner == user.id))
+        audit(db, user.id, "sessions.revoked")
+    return Response(status_code=204)

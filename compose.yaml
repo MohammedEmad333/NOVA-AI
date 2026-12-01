@@ -73,8 +73,7 @@ services:
     <<: *service
     build: services/api
     mem_limit: 512m
-    networks: [data, gateway, edge]
-    ports: ["127.0.0.1:8201:8000"]
+    networks: [data, gateway]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -82,6 +81,7 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       DATABASE_URL: postgresql+psycopg://nova_runtime:${NOVA_DB_PASSWORD:?set NOVA_DB_PASSWORD}@db/nova
+      REGISTRATION_OPEN: ${REGISTRATION_OPEN:-0}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://nova-ai.edubridge.win}
       NOVA_MASTER_KEY: ${NOVA_MASTER_KEY:?set NOVA_MASTER_KEY}
       GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
@@ -90,6 +90,38 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+  ingress:
+    <<: *service
+    image: nginx:stable-alpine
+    mem_limit: 48m
+    networks: [gateway, edge]
+    ports: ["127.0.0.1:8201:8080"]
+    volumes: [./infrastructure/ingress/nginx.conf:/etc/nginx/nginx.conf:ro]
+    depends_on: {api: {condition: service_healthy}}
+  discovery:
+    <<: *service
+    build: services/api
+    mem_limit: 128m
+    networks: [gateway, egress]
+    depends_on: {capacity: {condition: service_completed_successfully}}
+    command: ["uvicorn","nova.discovery:app","--host","0.0.0.0","--no-access-log"]
+    environment:
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
+    logging: {driver: none}
+  mail:
+    <<: *service
+    build: services/api
+    mem_limit: 160m
+    networks: [data, egress]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    command: ["python","-m","nova.mail_worker"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql+psycopg://nova_runtime:${NOVA_DB_PASSWORD:?set NOVA_DB_PASSWORD}@db/nova
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
   web:
     <<: *service
     build: {context: ., dockerfile: apps/web/Dockerfile}

@@ -19,7 +19,7 @@ curl --fail --output /dev/null http://127.0.0.1:8200/
 docker stats --no-stream $(docker compose -p nova-ai ps -q)
 ```
 
-The steady-state memory ceilings total 2304 MiB (API 512, web 384, gateway 768, PostgreSQL 512, Redis 128). The capacity check has a separate 64 MiB ceiling and the one-shot migration 192 MiB. Budget extra for Docker, network, kernel buffers, images, temporary data and backups. On-disk data growth is not capped. The capacity check precedes dependency startup and automatic container restarts are disabled.
+Including ingress (48 MiB), discovery (128 MiB) and mail (160 MiB), the steady-state memory ceilings total 2640 MiB (API 512, web 384, gateway 768, PostgreSQL 512, Redis 128). The capacity check has a separate 64 MiB ceiling and the one-shot migration 192 MiB. Budget extra for Docker, network, kernel buffers, images, temporary data and backups. On-disk data growth is not capped. The capacity check precedes dependency startup and automatic container restarts are disabled.
 
 ## Caddy and DNS
 
@@ -37,3 +37,10 @@ caddy validate --config "$candidate" --adapter caddyfile
 ```
 
 A diff exit code of 1 indicates differences. Present the exact diff and successful validation, then obtain explicit approval before applying it or reloading Caddy. Unrelated sites and containers are outside this deployment. If DNS is missing, the proposed Cloudflare record in zone edubridge.win is type A, name nova-ai, value equal to the owner's confirmed public ingress IPv4 address, TTL Auto. Confirm the desired proxy mode with the owner. Add AAAA only for a verified IPv6 ingress. DNS changes require separate authorization.
+
+
+## Product preparation for revision 0002
+
+Apply migrations in the isolated builder/staging stack and verify the API readiness response. The app runtime and migration-owner accounts must be separate. The API has no external Docker network. Host Caddy continues routing the localhost API port, now served by the NOVA ingress container. No Caddy change is needed for the upgrade from the foundation block. The ingress disables response buffering. Confirm first-byte and cancellation behavior through the actual staging reverse proxy.
+
+Leave REGISTRATION_OPEN=0 until SMTP_HOST, SMTP_USER, SMTP_PASSWORD and MAIL_FROM are configured for the mail worker and a real mailbox round trip passes in staging. Use REGISTRATION_OPEN=1 only in the controlled environment for that test. Complete the first-administrator command, enable a candidate provider, add a personal staging credential, discover candidate models, explicitly verify one model and send a streamed chat from both clients. Document live evidence separately from synthetic CI results. Public registration and production launch require owner approval.

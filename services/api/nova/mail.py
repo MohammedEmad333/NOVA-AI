@@ -18,11 +18,15 @@ def deliver(email, purpose):
     with engine.begin() as db:
         owner = db.scalar(
             select(s.users.c.id)
-            .where(s.users.c.email == email.lower())
+            .where(
+                s.users.c.email == email.lower(),
+                s.users.c.active,
+                s.users.c.verified.is_(purpose == "recover"),
+            )
             .with_for_update()
         )
         if not owner:
-            raise ValueError("Unknown account")
+            return
         raw = secrets.token_urlsafe(32)
         db.execute(
             s.tokens.delete().where(

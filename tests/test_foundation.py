@@ -13,20 +13,27 @@ from nova.main import app, engine
 from nova.security import digest, unseal
 
 
-@pytest.fixture
-def client():
-    with TestClient(
-        app, base_url="https://testserver", headers={"X-Nova-Request": "1"}
-    ) as c:
-        yield c
-
-
 def account(c):
     email = str(uuid4()) + "@example.invalid"
     data = {"email": email, "password": secrets.token_urlsafe(18)}
     result = c.post("/api/accounts", json=data)
     assert result.status_code == 201, result.text
     user = result.json()["id"]
+    assert c.post("/api/sessions", json=data).status_code == 403
+    verification = secrets.token_urlsafe(32)
+    with engine.begin() as db:
+        db.execute(
+            s.tokens.insert().values(
+                id=digest(verification),
+                owner=user,
+                purpose="verify",
+                expires=int(time.time()) + 60,
+            )
+        )
+    assert c.post(
+        "/api/accounts/redeem",
+        json={"token": verification, "password": data["password"]},
+    ).is_success
     assert c.post("/api/sessions", json=data).is_success
     return user, data
 
@@ -139,8 +146,8 @@ def test_inference(client, tenant, monkeypatch):
     code = 200
 
     def mock(self, method, url, **kwargs):
-        if method == "GET":
-            assert kwargs["headers"]["Authorization"] == "Bearer " + raw
+        if "discovery" in url:
+            assert kwargs["json"]["key"] == raw
             payload = {"data": [{"id": model}]}
         else:
             assert kwargs["json"]["api_key"] == raw
@@ -168,7 +175,13 @@ def test_inference(client, tenant, monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(
-        gateway, "httpx", SimpleNamespace(Client=Upstream, HTTPError=httpx.HTTPError)
+        gateway,
+        "httpx",
+        SimpleNamespace(
+            Client=Upstream,
+            HTTPError=httpx.HTTPError,
+            TimeoutException=httpx.TimeoutException,
+        ),
     )
     path = "/api/conversations/" + chat + "/messages"
     args = {"credential_id": ident, "model_id": model, "content": "hi"}
@@ -179,6 +192,11 @@ def test_inference(client, tenant, monkeypatch):
     assert client.post("/api/credentials/" + ident + "/test").json() == {
         "models": [model]
     }
+    assert client.post(path, json=args).status_code == 409
+    assert client.post(
+        "/api/credentials/" + ident + "/verify-model", json={"model": model}
+    ).is_success
+    assert client.get("/api/models").json()[0]["id"] == model
     assert client.post(path, json=args).json()["content"] == "hello"
     assert [r["role"] for r in client.get(path).json()] == ["user", "assistant"]
     assert client.get(path + "?offset=1&limit=1").json()[0]["content"] == "hello"
@@ -232,7 +250,7 @@ def test_admin_registry_and_disablement(client, tenant):
     )
     target, data = account(other)
     assert (
-        client.put("/api/admin/providers/gemini", json={"enabled": True}).status_code
+        client.put("/api/admin/providers/unknown", json={"enabled": True}).status_code
         == 422
     )
     assert client.put("/api/admin/providers/groq", json={"enabled": True}).is_success
@@ -244,10 +262,7 @@ def test_admin_registry_and_disablement(client, tenant):
         "available": True,
     }
     assert client.put("/api/admin/models/" + ident, json=spec).is_success
-    assert (
-        next(r for r in other.get("/api/models").json() if r["id"] == ident)["pricing"]
-        == "unknown"
-    )
+    assert other.get("/api/models").json() == []
     assert client.put("/api/admin/users/" + target, json={"enabled": False}).is_success
     assert other.get("/api/credentials").status_code == 401
     assert other.post("/api/sessions", json=data).status_code == 401
