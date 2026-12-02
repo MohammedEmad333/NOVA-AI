@@ -41,7 +41,7 @@ def bootstrap(db, email):
 def create_first_admin(db, email, password):
     """Create the initial verified operator only from the private DB-owner CLI."""
     email = email.strip().lower()
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise ValueError("A valid operator email is required")
     if not 12 <= len(password) <= 128:
         raise ValueError("Password must contain 12 to 128 characters")
