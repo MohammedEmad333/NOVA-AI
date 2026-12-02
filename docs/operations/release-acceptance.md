@@ -17,7 +17,8 @@ This is an operator-run checklist for a controlled direct-production launch. It 
 - [ ] PR #1 and PR #2 are merged in dependency order.
 - [ ] Production image workflow succeeded on the exact main commit.
 - [ ] API, gateway and Web GHCR image tags are immutable SHA tags and target linux/arm64.
-- [ ] Image digests and source SHA are recorded.
+- [ ] Image digests and source SHA are recorded. Each package is private and the approved deployment identity can read all three digests.
+- [ ] Full-history Gitleaks and dependency audits pass on the reviewed PR head. The four fingerprint exceptions in `.gitleaksignore` cover historical synthetic image tags in Compose assertions.
 - [ ] Fresh Yalla preflight passed immediately before deployment.
 - [ ] Compose project is named nova-ai and has independent PostgreSQL volume, Redis and private networks.
 - [ ] PostgreSQL, Redis, API and gateway are not publicly exposed.

@@ -151,3 +151,5 @@ Before migrations, record the previous image SHA and encrypted backup. If applic
 ## 11. Direct-production decision
 
 The owner explicitly selected direct production on Yalla and rejected a separate staging deployment. No staging stack, staging hostname, or staging DNS record is part of this plan.
+
+Before deployment, compare each image tag and digest with the publication run, confirm package visibility is private, and authenticate as the intended pull identity to verify access to all three digests. The publishing workflow authenticates as GitHub Actions.

@@ -84,7 +84,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/gitleaks-report"
-          if docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/gitleaks-report:/reports" zricethezav/gitleaks:v8.24.3 git --redact --report-format json --report-path /reports/findings.json /repo; then
+          if docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/gitleaks-report:/reports" zricethezav/gitleaks:v8.24.3 git --log-opts='--all' --gitleaks-ignore-path=/repo/.gitleaksignore --redact --report-format json --report-path /reports/findings.json /repo; then
             scan_status=0
           else
             scan_status=$?
