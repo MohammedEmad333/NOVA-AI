@@ -1,0 +1,5 @@
+# The four expected API image references in the production Compose test use a dummy Git SHA as their tag.
+d7638444f9506521a28232ab2bed74ac2609d2da:.github/workflows/foundation.yml:generic-api-key:114
+d7638444f9506521a28232ab2bed74ac2609d2da:.github/workflows/foundation.yml:generic-api-key:115
+d7638444f9506521a28232ab2bed74ac2609d2da:.github/workflows/foundation.yml:generic-api-key:116
+d7638444f9506521a28232ab2bed74ac2609d2da:.github/workflows/foundation.yml:generic-api-key:117

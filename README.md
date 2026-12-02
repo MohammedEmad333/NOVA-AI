@@ -38,3 +38,5 @@ Run the proxy forwarding test in a separate Python environment with the gateway 
 - [Host checks, environment and deployment](docs/deployment/yalla.md)
 - [Backups, recovery and incident response](docs/operations/runbook.md)
 - [Verification and remaining work](docs/operations/verification.md)
+
+The production image workflow checks out the triggering main commit and verifies the published ARM64 manifests and revision labels. See [release acceptance](docs/operations/release-acceptance.md) for the separate deployment-identity check.

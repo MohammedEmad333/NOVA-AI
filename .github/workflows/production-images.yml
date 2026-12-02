@@ -1,0 +1,122 @@
+name: Publish production images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/api/**"
+      - "services/ai-router/**"
+      - "apps/web/**"
+      - "packages/**"
+      - "compose.yaml"
+      - "compose.production.yaml"
+      - ".github/workflows/production-images.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: nova-ai-production-images
+  cancel-in-progress: false
+
+jobs:
+  publish-arm64:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify checkout and native architecture
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = aarch64
+      - name: Check private package destinations before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" = true
+          for service in api gateway web; do
+            endpoint="users/$GITHUB_REPOSITORY_OWNER/packages/container/nova-ai-$service"
+            if gh api "$endpoint" > "$RUNNER_TEMP/package.json" 2>"$RUNNER_TEMP/package-error"; then
+              jq -e '.visibility == "private"' "$RUNNER_TEMP/package.json" >/dev/null
+            elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/package-error"; then
+              echo "Could not check package visibility for $service"
+              exit 1
+            fi
+          done
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build API
+        id: api
+        uses: docker/build-push-action@v6
+        with:
+          context: ./services/api
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/mohammedemad333/nova-ai-api:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/MohammedEmad333/NOVA-AI
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: true
+          sbom: true
+      - name: Build gateway
+        id: gateway
+        uses: docker/build-push-action@v6
+        with:
+          context: ./services/ai-router
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/mohammedemad333/nova-ai-gateway:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/MohammedEmad333/NOVA-AI
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: true
+          sbom: true
+      - name: Build Web
+        id: web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./apps/web/Dockerfile
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/mohammedemad333/nova-ai-web:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/MohammedEmad333/NOVA-AI
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: true
+          sbom: true
+      - name: Summarize immutable image references
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          API: ${{ steps.api.outputs.digest }}
+          GATEWAY: ${{ steps.gateway.outputs.digest }}
+          WEB: ${{ steps.web.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "## Verified production images for $SHA" >> "$GITHUB_STEP_SUMMARY"
+          for service in api gateway web; do
+            test "$(gh api "users/$GITHUB_REPOSITORY_OWNER/packages/container/nova-ai-$service" --jq '.visibility')" = private
+            case "$service" in
+              api) digest=$API ;;
+              gateway) digest=$GATEWAY ;;
+              web) digest=$WEB ;;
+            esac
+            image="ghcr.io/mohammedemad333/nova-ai-$service"
+            test "$(docker buildx imagetools inspect "$image:$SHA" | awk '$1 == "Digest:" && !seen++ {print $2}')" = "$digest"
+            docker buildx imagetools inspect "$image@$digest" --raw |
+              jq -e 'any(.manifests[]; .platform.os=="linux" and .platform.architecture=="arm64")' >/dev/null
+            docker pull --quiet --platform linux/arm64 "$image@$digest" >/dev/null
+            test "$(docker image inspect "$image@$digest" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$SHA"
+            printf '%s:%s %s linux/arm64\n' "$image" "$SHA" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          done

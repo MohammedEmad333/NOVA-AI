@@ -80,7 +80,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
-      - run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git --redact /repo
+      - name: Scan git history for secrets (redacted diagnostics)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks-report"
+          if docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/gitleaks-report:/reports" zricethezav/gitleaks:v8.24.3 git --log-opts='--all' --gitleaks-ignore-path=/repo/.gitleaksignore --redact --report-format json --report-path /reports/findings.json /repo; then
+            scan_status=0
+          else
+            scan_status=$?
+          fi
+          python - "$RUNNER_TEMP/gitleaks-report/findings.json" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          report = pathlib.Path(sys.argv[1])
+          findings = json.loads(report.read_text()) if report.exists() else []
+          for item in findings:
+              print(
+                  "GITLEAKS_FINDING",
+                  "rule=" + str(item.get("RuleID", "unknown")),
+                  "file=" + str(item.get("File", "unknown")),
+                  "line=" + str(item.get("StartLine", "unknown")),
+                  "commit=" + str(item.get("Commit", "unknown")),
+              )
+          print("GITLEAKS_FINDING_COUNT=" + str(len(findings)))
+          for item in findings:
+              print("GITLEAKS_FINGERPRINT=" + str(item.get("Fingerprint", "unknown")))
+          PY
+          exit "$scan_status"
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install pip-audit
@@ -88,6 +116,53 @@ jobs:
       - run: |
           echo 'litellm[proxy]==1.111.1' > "$RUNNER_TEMP/gateway.txt"
           pip-audit -r "$RUNNER_TEMP/gateway.txt"
+  production-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate immutable production overlay
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export NOVA_DB_PASSWORD="$(openssl rand -hex 24)"
+          export NOVA_MASTER_KEY="$(openssl rand -base64 32)"
+          export GATEWAY_TOKEN="sk-$(openssl rand -hex 32)"
+          export NOVA_IMAGE_TAG="0123456789abcdef0123456789abcdef01234567"
+          docker compose -p nova-ai -f compose.yaml -f compose.production.yaml config -q
+          docker compose -p nova-ai -f compose.yaml -f compose.production.yaml config --format json > "$RUNNER_TEMP/nova-production-compose.json"
+          python - "$RUNNER_TEMP/nova-production-compose.json" <<'PY'
+          import json
+          import sys
+          from decimal import Decimal
+
+          with open(sys.argv[1], encoding="utf-8") as source:
+              config = json.load(source)
+          services = config["services"]
+          assert config.get("name") == "nova-ai"
+          expected = {
+              "api": "ghcr.io/mohammedemad333/nova-ai-api:0123456789abcdef0123456789abcdef01234567",
+              "migrate": "ghcr.io/mohammedemad333/nova-ai-api:0123456789abcdef0123456789abcdef01234567",
+              "discovery": "ghcr.io/mohammedemad333/nova-ai-api:0123456789abcdef0123456789abcdef01234567",
+              "mail": "ghcr.io/mohammedemad333/nova-ai-api:0123456789abcdef0123456789abcdef01234567",
+              "gateway": "ghcr.io/mohammedemad333/nova-ai-gateway:0123456789abcdef0123456789abcdef01234567",
+              "web": "ghcr.io/mohammedemad333/nova-ai-web:0123456789abcdef0123456789abcdef01234567",
+          }
+          for name, image in expected.items():
+              assert services[name].get("image") == image, name
+              assert not services[name].get("build"), f"{name} still has a build context"
+          for name, service in services.items():
+              ports = service.get("ports", [])
+              if name in ("web", "ingress"):
+                  assert ports, f"{name} must publish its loopback ingress"
+                  assert all(port.get("host_ip") == "127.0.0.1" for port in ports), name
+              else:
+                  assert not ports, f"{name} must not publish host ports"
+          networks = config["networks"]
+          assert networks["data"].get("internal") is True
+          assert networks["gateway"].get("internal") is True
+          cpu = sum((Decimal(str(service.get("cpus", 0))) for service in services.values()), Decimal("0"))
+          assert cpu <= Decimal("0.80"), f"CPU ceiling is {cpu}, expected <= 0.80"
+          print("Production Compose validated: immutable app images, no host builds, loopback-only ingress, private data/gateway networks, CPU ceiling <= 0.80.")
+          PY
   arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
