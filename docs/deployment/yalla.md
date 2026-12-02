@@ -1,46 +1,153 @@
-# Yalla deployment preparation
+# NOVA AI direct production deployment on Yalla
 
-Deployment approval is outstanding. The supplied historical inventory described Ubuntu 22.04.5 ARM64, two cores, 11 GiB RAM, 34 GB free root storage and 32 running containers. These values cannot authorize startup. Obtain a new read-only session and inspect host conditions at deployment time.
+## Release identity and constraints
 
-1. From a dedicated NOVA checkout run `bash infrastructure/docker/preflight.sh`. Review CPU/memory pressure, Docker filesystem free space, network names, live listeners and resource use. Confirm ports 8200/8201 are free, Caddy is in host network mode, review the full site/import configuration locally, check for hostname conflicts and confirm that existing workloads have headroom. The script requires 4 GiB available memory and 16 GiB free on root and Docker storage. Larger build needs can exceed these thresholds.
-2. Verify every base image has a linux/arm64 manifest. Build and smoke-test the reviewed commit on an isolated ARM64 runner, including migration, real HTTP calls, process health and load. Transfer reviewed images to the NOVA project by digest or use docker save/load from the isolated build. Recheck resources after loading. Stop if the stack cannot fit. Keep build jobs off Yalla. Use a separate host or move the gateway to a dedicated instance if measurements exceed budget.
-3. Stage secrets in a new owner-only .env file on the host. Use a secret manager and separate encrypted backups. Set POSTGRES_PASSWORD (migration owner) and NOVA_DB_PASSWORD (unprivileged runtime login) to separate high-entropy URL-safe hex strings. The initialization script provisions the runtime login on the first empty NOVA volume. NOVA_MASTER_KEY is 32 random bytes in base64. GATEWAY_TOKEN is a random sk-prefixed internal service token. PUBLIC_ORIGIN is https://nova-ai.edubridge.win. DATABASE_URL and REDIS_URL are assembled by Compose. SMTP_HOST, SMTP_USER, SMTP_PASSWORD or SMTP_PASSWORD_FILE and MAIL_FROM are optional for the operator mail command.
-4. Validate Compose without printing resolved secrets. After explicit approval to launch only this dedicated stack, use the following commands from the reviewed checkout. Build commands run on the separate ARM64 builder. The launch wrapper on Yalla expects images already present. After a partial startup, inspect only this project; re-running initial preflight after ports are bound deliberately requires an operator to review ownership.
+- Repository: MohammedEmad333/NOVA-AI (private).
+- Production branch: main.
+- Production hostname: nova-ai.edubridge.win.
+- Compose project: nova-ai.
+- Web ingress: 127.0.0.1:8200.
+- API ingress: 127.0.0.1:8201.
+- Images: private GHCR, immutable 40-character source commit tags, linux/arm64 only.
+- AI inference: strict BYOK. No platform-owned or shared inference keys.
+- Registration: REGISTRATION_OPEN=0 until owner, mail, provider and acceptance checks pass.
 
-```sh
-# Isolated ARM64 builder, with disposable validation values
-docker compose -p nova-ai config -q
-docker compose -p nova-ai build --pull
-# Yalla after approved image transfer, config review and launch approval
-bash infrastructure/docker/start.sh
-docker compose -p nova-ai ps
+The host is shared production infrastructure. Never stop, recreate, reconfigure or prune unrelated services, networks, volumes or images. Do not build application images on Yalla. Do not expose database, Redis, gateway or application ports publicly.
+
+## 1. Build immutable ARM64 images
+
+After the production-release pull request is reviewed and merged, the Publish production images workflow runs on the main branch. It builds the API, LiteLLM gateway and Next.js Web images on a native ARM64 runner and pushes commit-SHA tags to GHCR. It also publishes SBOM/provenance metadata and reports image digests.
+
+Verify all three images were published successfully and record the exact source commit SHA and digests from the workflow summary. Do not use latest or a floating tag. Image publishing does not deploy containers.
+
+## 2. Fresh host preflight
+
+Use a dedicated checkout of the exact reviewed main commit in /home/ubuntu/NOVA-AI. Before any image pull or container creation:
+
+~~~sh
+cd /home/ubuntu/NOVA-AI
+sudo bash infrastructure/docker/preflight.sh
+~~~
+
+The read-only preflight requires ARM64, at least 4 GiB MemAvailable, at least 16 GiB free on both root and Docker storage, free localhost ports 8200/8201, existing Caddy host networking, no existing NOVA Compose project/networks, and CPU pressure below its stop thresholds. Review the printed Docker usage, CPU PSI and disk output. If any check fails, stop. The previous inventory is historical and is not a substitute for this check.
+
+## 3. Create protected production secrets
+
+Only after the release commit and image build are verified:
+
+~~~sh
+cd /home/ubuntu/NOVA-AI
+sudo bash infrastructure/docker/production-env.sh
+~~~
+
+This creates /etc/nova-ai/.env as root-owned mode 0600 and refuses to overwrite it. It generates separate high-entropy values for:
+- POSTGRES_PASSWORD: migration-owner/database superuser password.
+- NOVA_DB_PASSWORD: restricted application database login password.
+- NOVA_MASTER_KEY: 32-byte base64 encryption master key.
+- GATEWAY_TOKEN: internal API-to-gateway authentication token.
+
+Never cat, print, paste, commit or send this file. Back up NOVA_MASTER_KEY separately in an approved encrypted recovery vault. Losing it makes stored provider credentials undecryptable. Database backups contain user email addresses, conversation text and encrypted provider keys; encrypt and transfer them off-host.
+
+Edit the file locally with a protected editor. Set NOVA_IMAGE_TAG to the exact 40-character main commit SHA from the successful image workflow. Configure SMTP before enabling registration:
+- SMTP_HOST: provider SMTP hostname.
+- SMTP_USER: SMTP username.
+- SMTP_PASSWORD: SMTP password.
+- MAIL_FROM: verified sender address.
+
+The current mail implementation uses SMTP over implicit TLS on port 465. Verify the selected mail provider supports this. If SMTP is not ready, keep registration closed.
+
+## 4. Private GHCR image pull
+
+The GHCR packages must remain private. Authenticate the Yalla host with an approved token with read:packages access to this repository's packages. Use an interactive login so the token is not in command history:
+
+~~~sh
+gh auth refresh -s read:packages
+gh auth token | docker login ghcr.io -u MohammedEmad333 --password-stdin
+~~~
+
+Do not print or share the token. If gh auth refresh cannot grant package scope, use a separately issued read-only package token entered interactively; never put it in shell arguments or files committed to Git.
+
+## 5. Validate production Compose without displaying secrets
+
+~~~sh
+cd /home/ubuntu/NOVA-AI
+sudo docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml config -q
+sudo docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml config --services
+~~~
+
+Review that only NOVA services are listed, application images use the exact SHA tag, build definitions have been removed by the production overlay, and only Web/API ingress publish localhost ports. Never paste resolved Compose output into chat because it can contain credentials.
+
+## 6. First production startup
+
+Startup is a production change. Confirm a current backup destination and recovery-key custody, review the exact commit, image digests, Compose service list, resource budget and host preflight. Then run the deployment script and type its confirmation when prompted:
+
+~~~sh
+cd /home/ubuntu/NOVA-AI
+sudo bash infrastructure/docker/start.sh
+~~~
+
+The script validates the environment SHA, reruns read-only preflight, validates Compose, pulls immutable images and starts only Compose project nova-ai. It uses --no-build, waits for health checks, and checks Web/API readiness. Never run global Docker cleanup. Do not run docker compose down without the explicit NOVA project and both Compose files.
+
+After startup:
+
+~~~sh
+sudo docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml ps
 curl --fail http://127.0.0.1:8201/api/health/ready
 curl --fail --output /dev/null http://127.0.0.1:8200/
-docker stats --no-stream $(docker compose -p nova-ai ps -q)
-```
+sudo docker stats --no-stream $(sudo docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml ps -q)
+~~~
 
-Including ingress (48 MiB), discovery (128 MiB) and mail (160 MiB), the steady-state memory ceilings total 2640 MiB (API 512, web 384, gateway 768, PostgreSQL 512, Redis 128). The capacity check has a separate 64 MiB ceiling and the one-shot migration 192 MiB. Budget extra for Docker, network, kernel buffers, images, temporary data and backups. On-disk data growth is not capped. The capacity check precedes dependency startup and automatic container restarts are disabled.
+The current resource ceilings total approximately 2.64 GiB across steady-state services, plus the short-lived 64 MiB capacity guard and 192 MiB migration job. This is a configured ceiling, not a measured load guarantee. The host has two CPU cores and unrelated workloads; if CPU PSI rises or services degrade, stop and reassess. Do not raise limits or alter other workloads to accommodate NOVA.
 
-## Caddy and DNS
+## 7. First administrator and private access
 
-The proposed isolated site block is infrastructure/caddy/nova-ai.caddy. It preserves the /api prefix and gives all other routes to Next.js. Generate a proposed diff from a private copy of the live configuration. Use the site's current Caddy version, modules, environment and imports to validate the assembled configuration in an isolated matching context. Review imports relative to their original directory. Do not display the existing file or secret-bearing context in chat. The zero-context diff below contains only the added site block. Stop if any existing line would change.
+Public registration remains closed. The first administrator can be provisioned without public signup or email delivery by using the protected database-owner CLI. After Compose is healthy, use a verified owner-controlled email and enter the password only at the interactive prompt:
 
-```sh
+~~~sh
+sudo docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml run --rm --no-deps migrate python -m nova.operator --create-first-admin owner@example.org
+~~~
+
+The command creates one verified operator and atomically consumes the permanent one-time bootstrap marker. It does not open registration. Keep database-owner access restricted. Do not put the initial password in command arguments or shell history.
+
+The site is not publicly routed until the separate Caddy and DNS steps below are approved. For initial validation, use a private SSH tunnel to the Web port and a trusted HTTPS access method. Do not expose 8200/8201 publicly or disable certificate checks. Mobile must use a valid HTTPS origin.
+
+## 8. Caddy and DNS are separate approved changes
+
+The proposed site block is infrastructure/caddy/nova-ai.caddy. It routes /api/* to 127.0.0.1:8201 and all other paths to 127.0.0.1:8200. Generate and inspect a zero-context diff against the live Caddyfile locally. Validate the complete candidate with the same Caddy version, modules, environment and import paths. The live file may contain other sites and must never be replaced.
+
+~~~sh
 umask 077
 candidate=$(mktemp)
+trap 'rm -f "$candidate"' EXIT
 cat /home/ubuntu/caddy/Caddyfile > "$candidate"
 printf '\n' >> "$candidate"
-cat infrastructure/caddy/nova-ai.caddy >> "$candidate"
+cat /home/ubuntu/NOVA-AI/infrastructure/caddy/nova-ai.caddy >> "$candidate"
 diff -U0 /home/ubuntu/caddy/Caddyfile "$candidate"
-# In a matching validation context with access to existing imports and certificates
-caddy validate --config "$candidate" --adapter caddyfile
-```
+~~~
 
-A diff exit code of 1 indicates differences. Present the exact diff and successful validation, then obtain explicit approval before applying it or reloading Caddy. Unrelated sites and containers are outside this deployment. If DNS is missing, the proposed Cloudflare record in zone edubridge.win is type A, name nova-ai, value equal to the owner's confirmed public ingress IPv4 address, TTL Auto. Confirm the desired proxy mode with the owner. Add AAAA only for a verified IPv6 ingress. DNS changes require separate authorization.
+Only after reviewing the exact diff and successful validation should the owner authorize applying the single new site block and reloading Caddy. No existing block may change.
 
+Cloudflare DNS requires a separate owner-approved record: type A, name nova-ai, value the confirmed public ingress IPv4, TTL Auto. Confirm proxied versus DNS-only mode. Add AAAA only for a verified IPv6 ingress. Do not guess the public IP or change DNS automatically.
 
-## Product preparation for revision 0002
+## 9. Production acceptance before public launch
 
-Apply migrations in the isolated builder/staging stack and verify the API readiness response. The app runtime and migration-owner accounts must be separate. The API has no external Docker network. Host Caddy continues routing the localhost API port, now served by the NOVA ingress container. No Caddy change is needed for the upgrade from the foundation block. The ingress disables response buffering. Confirm first-byte and cancellation behavior through the actual staging reverse proxy.
+Keep REGISTRATION_OPEN=0 until:
+- Owner account is created and admin access is verified.
+- SMTP delivers a real verification and recovery message, and both codes redeem correctly.
+- At least one provider has been enabled by the administrator and tested with an authorized personal key entered directly in the HTTPS UI.
+- A real streamed conversation succeeds and cancellation is verified.
+- Web Arabic/English and responsive behavior are checked.
+- Physical Android build uses the production HTTPS origin and successfully signs in and syncs history.
+- Backup is created off-host, encrypted, and restore is rehearsed in a separate database; master-key recovery is verified.
+- Resource usage and CPU pressure are observed under a controlled low-volume workload.
+- No secrets appear in logs, client storage, URLs or responses.
 
-Leave REGISTRATION_OPEN=0 until SMTP_HOST, SMTP_USER, SMTP_PASSWORD and MAIL_FROM are configured for the mail worker and a real mailbox round trip passes in staging. Use REGISTRATION_OPEN=1 only in the controlled environment for that test. Complete the first-administrator command, enable a candidate provider, add a personal staging credential, discover candidate models, explicitly verify one model and send a streamed chat from both clients. Document live evidence separately from synthetic CI results. Public registration and production launch require owner approval.
+Each provider needs its own live acceptance result. Mock CI tests are not live-provider verification. Provider calls may incur user charges. Public registration requires a separate explicit owner decision after these checks.
+
+## 10. Rollback
+
+Before migrations, record the previous image SHA and encrypted backup. If application startup fails, inspect only nova-ai containers and logs, redact sensitive values, and roll back the image tag to the previously recorded SHA only after confirming database compatibility. Migration 0002 is not automatically reversed as a deployment rollback. Do not downgrade production schema blindly. If database restore is required, restore to a separate database first and obtain a reviewed cutover plan.
+
+## 11. Direct-production decision
+
+The owner explicitly selected direct production on Yalla and rejected a separate staging deployment. No staging stack, staging hostname, or staging DNS record is part of this plan.
