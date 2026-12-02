@@ -1,6 +1,22 @@
 {
   "components": {
     "schemas": {
+      "Candidate": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 180,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "Candidate",
+        "type": "object"
+      },
       "Catalog": {
         "properties": {
           "models": {
@@ -31,6 +47,24 @@
           "title"
         ],
         "title": "Chat",
+        "type": "object"
+      },
+      "ConfirmPassword": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "format": "password",
+            "maxLength": 128,
+            "minLength": 12,
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "ConfirmPassword",
         "type": "object"
       },
       "Conversation": {
@@ -156,6 +190,31 @@
         "title": "Login",
         "type": "object"
       },
+      "MailRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "verify",
+              "recover"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "purpose"
+        ],
+        "title": "MailRequest",
+        "type": "object"
+      },
       "Message": {
         "properties": {
           "content": {
@@ -170,6 +229,10 @@
             "title": "Id",
             "type": "string"
           },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
           "role": {
             "title": "Role",
             "type": "string"
@@ -177,6 +240,7 @@
         },
         "required": [
           "id",
+          "outcome",
           "role",
           "content",
           "created"
@@ -208,9 +272,21 @@
             ],
             "title": "Context Window"
           },
+          "credential_id": {
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "credential_type": {
+            "title": "Credential Type",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "last_verified": {
+            "title": "Last Verified",
+            "type": "integer"
           },
           "pricing": {
             "title": "Pricing",
@@ -223,10 +299,24 @@
           "remote_id": {
             "title": "Remote Id",
             "type": "string"
+          },
+          "streaming": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Streaming"
           }
         },
         "required": [
           "id",
+          "credential_id",
+          "last_verified",
+          "credential_type",
           "provider",
           "remote_id",
           "capabilities",
@@ -326,6 +416,36 @@
         "title": "NewKey",
         "type": "object"
       },
+      "Policy": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrent": {
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Concurrent",
+            "type": "integer"
+          },
+          "provider_rpm": {
+            "maximum": 3000.0,
+            "minimum": 1.0,
+            "title": "Provider Rpm",
+            "type": "integer"
+          },
+          "user_rpm": {
+            "maximum": 300.0,
+            "minimum": 1.0,
+            "title": "User Rpm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_rpm",
+          "provider_rpm",
+          "concurrent"
+        ],
+        "title": "Policy",
+        "type": "object"
+      },
       "Prompt": {
         "additionalProperties": false,
         "properties": {
@@ -351,6 +471,18 @@
               }
             ],
             "title": "Model Id"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
           }
         },
         "required": [
@@ -578,6 +710,37 @@
         "summary": "Register"
       }
     },
+    "/api/accounts/delete": {
+      "post": {
+        "operationId": "delete_account_api_accounts_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Account"
+      }
+    },
     "/api/accounts/redeem": {
       "post": {
         "operationId": "redeem_api_accounts_redeem_post",
@@ -612,6 +775,42 @@
           }
         },
         "summary": "Redeem"
+      }
+    },
+    "/api/accounts/request-code": {
+      "post": {
+        "operationId": "request_code_api_accounts_request_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Code"
       }
     },
     "/api/admin/audit": {
@@ -651,6 +850,42 @@
           }
         },
         "summary": "Events"
+      }
+    },
+    "/api/admin/limits": {
+      "put": {
+        "operationId": "update_limits_api_admin_limits_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Policy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Limits"
       }
     },
     "/api/admin/models/{ident}": {
@@ -1271,6 +1506,53 @@
         "summary": "Test Key"
       }
     },
+    "/api/credentials/{ident}/verify-model": {
+      "post": {
+        "operationId": "verify_model_api_credentials__ident__verify_model_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ident",
+            "required": true,
+            "schema": {
+              "title": "Ident",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Candidate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Model"
+      }
+    },
     "/api/health/live": {
       "get": {
         "operationId": "live_api_health_live_get",
@@ -1342,6 +1624,24 @@
     "/api/models": {
       "get": {
         "operationId": "models_api_models_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "credential_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Credential Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1356,6 +1656,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Models"
@@ -1431,6 +1741,22 @@
           }
         },
         "summary": "Web Login"
+      }
+    },
+    "/api/sessions/all": {
+      "delete": {
+        "operationId": "revoke_sessions_api_sessions_all_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Revoke Sessions"
       }
     },
     "/api/usage": {

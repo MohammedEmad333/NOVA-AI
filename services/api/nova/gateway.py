@@ -1,11 +1,16 @@
 """Only fixed destinations and registry model identifiers reach the network."""
 
+import asyncio
+import json
 from typing import Protocol
 
 import httpx
 from fastapi import HTTPException
 
+from .providers import REGISTRY, endpoints
 from .security import setting
+
+CHAT_URL = "http://gateway:4000/v1/chat/completions"
 
 
 class Adapter(Protocol):
@@ -27,35 +32,98 @@ def request(method, url, **kw):
             raise HTTPException(429, "provider_quota_or_rate_limit")
         response.raise_for_status()
         return response.json()
+    except httpx.TimeoutException:
+        raise HTTPException(504, "provider_timeout") from None
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, "provider_unavailable") from None
 
 
-class Groq:
+class CompatibleAdapter:
+    def __init__(self, provider):
+        self.provider = provider
+
+    def payload(self, key, model, messages, max_tokens=1024):
+        endpoints(self.provider, key)
+        data = {
+            "model": self.provider + "/" + model,
+            "api_key": key,
+            "messages": messages,
+            "disable_fallbacks": True,
+            "num_retries": 0,
+            "max_tokens": max_tokens,
+        }
+        return data
+
+    async def stream(self, key, model, messages):
+        payload = self.payload(key, model, messages)
+        payload.update(stream=True, stream_options={"include_usage": True})
+        try:
+            async with (
+                asyncio.timeout(90),
+                httpx.AsyncClient(
+                    timeout=httpx.Timeout(25, connect=5), trust_env=False
+                ) as client,
+            ):
+                async with client.stream(
+                    "POST",
+                    CHAT_URL,
+                    headers={"Authorization": "Bearer " + setting("GATEWAY_TOKEN")},
+                    json=payload,
+                ) as res:
+                    if res.status_code in (401, 403):
+                        raise HTTPException(422, "credential_rejected")
+                    if res.status_code in (402, 429):
+                        raise HTTPException(429, "provider_quota_or_rate_limit")
+                    res.raise_for_status()
+                    async for line in res.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        chunk = line[5:].strip()
+                        if chunk == "[DONE]":
+                            return
+                        data = json.loads(chunk)
+                        if "error" in data:
+                            raise ValueError("upstream error")
+                        choices = data.get("choices") or []
+                        piece = (
+                            choices[0].get("delta", {}).get("content")
+                            if choices
+                            else None
+                        )
+                        if piece is not None and not isinstance(piece, str):
+                            raise ValueError("bad delta")
+                        yield piece or "", data.get("usage") or {}
+                    raise ValueError("incomplete stream")
+        except (httpx.TimeoutException, TimeoutError):
+            raise HTTPException(504, "provider_timeout") from None
+        except (
+            httpx.HTTPError,
+            ValueError,
+            KeyError,
+            IndexError,
+            AttributeError,
+            TypeError,
+        ):
+            raise HTTPException(502, "provider_unavailable") from None
+
     def catalog(self, key):
         data = request(
-            "GET",
-            "https://api.groq.com/openai/v1/models",
-            headers={"Authorization": "Bearer " + key},
+            "POST",
+            "http://discovery:8000/catalog/" + self.provider,
+            headers={"Authorization": "Bearer " + setting("GATEWAY_TOKEN")},
+            json={"key": key},
         )
         try:
             return [item["id"] for item in data["data"] if isinstance(item["id"], str)]
         except (KeyError, TypeError):
             raise HTTPException(502, "provider_invalid_response") from None
 
-    def infer(self, key, model, messages):
+    def infer(self, key, model, messages, max_tokens=1024):
         data = request(
             "POST",
-            "http://gateway:4000/v1/chat/completions",
+            CHAT_URL,
             headers={"Authorization": "Bearer " + setting("GATEWAY_TOKEN")},
-            json={
-                "model": "groq/" + model,
-                "api_key": key,
-                "messages": messages,
-                "disable_fallbacks": True,
-                "num_retries": 0,
-                "max_tokens": 1024,
-            },
+            json=self.payload(key, model, messages, max_tokens),
         )
         try:
             content = data["choices"][0]["message"]["content"]
@@ -73,4 +141,4 @@ class Groq:
             raise HTTPException(502, "provider_invalid_response") from None
 
 
-adapters: dict[str, Adapter] = {"groq": Groq()}
+adapters: dict[str, Adapter] = {name: CompatibleAdapter(name) for name in REGISTRY}

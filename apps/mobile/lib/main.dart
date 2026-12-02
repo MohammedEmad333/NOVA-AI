@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'chat.dart';
 
 void main() => runApp(const Nova());
 
@@ -18,6 +19,10 @@ class _Nova extends State<Nova> {
     locale: Locale(ar ? 'ar' : 'en'),
     supportedLocales: const [Locale('en'), Locale('ar')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    darkTheme: ThemeData(
+      brightness: Brightness.dark,
+      colorSchemeSeed: const Color(0xff42b9a8),
+    ),
     theme: ThemeData(colorSchemeSeed: const Color(0xff095c53)),
     home: Home(ar: ar, toggle: () => setState(() => ar = !ar)),
   );
@@ -33,18 +38,21 @@ class Home extends StatefulWidget {
 
 class _Home extends State<Home> {
   final api = Api(),
+      code = TextEditingController(),
       email = TextEditingController(),
       password = TextEditingController(),
       label = TextEditingController(),
       keyText = TextEditingController();
   bool busy = false, signup = false;
   String provider = 'groq', status = '';
-  String? editing;
+  String? editing, tested, chosen;
+  List<dynamic> discovered = [];
+  bool recovering = false;
   List<dynamic> keys = [], providers = [];
   String t(String en, String ar) => widget.ar ? ar : en;
   @override
   void dispose() {
-    for (final c in [email, password, label, keyText]) {
+    for (final c in [email, password, label, keyText, code]) {
       c.dispose();
     }
     super.dispose();
@@ -113,7 +121,15 @@ class _Home extends State<Home> {
               signup ? t('Register', 'تسجيل') : t('Sign in', 'دخول'),
               () async {
                 final data = {'email': email.text, 'password': password.text};
-                if (signup) await api.call('accounts', 'POST', data);
+                if (signup) {
+                  await api.call('accounts', 'POST', data);
+                  signup = false;
+                  status = t(
+                    'Check your email and confirm the code.',
+                    'تحقق من بريدك وأكد الرمز.',
+                  );
+                  return;
+                }
                 final result = await api.call('mobile/sessions', 'POST', data);
                 api.token = result['token'];
                 password.clear();
@@ -128,7 +144,52 @@ class _Home extends State<Home> {
                     : t('Create account', 'إنشاء حساب'),
               ),
             ),
+            ExpansionTile(
+              title: Text(
+                t(
+                  'Verify email or reset password',
+                  'تأكيد البريد أو استعادة كلمة المرور',
+                ),
+              ),
+              children: [
+                SwitchListTile(
+                  title: Text(t('Password recovery', 'استعادة كلمة المرور')),
+                  value: recovering,
+                  onChanged: (v) => setState(() => recovering = v),
+                ),
+                button(t('Request email code', 'طلب رمز بالبريد'), () async {
+                  await api.call('accounts/request-code', 'POST', {
+                    'email': email.text,
+                    'purpose': recovering ? 'recover' : 'verify',
+                  });
+                  status = t('Check your email', 'تحقق من البريد');
+                }),
+                field(t('Email code', 'رمز البريد'), code, secret: true),
+                button(t('Confirm code', 'تأكيد الرمز'), () async {
+                  await api.call('accounts/redeem', 'POST', {
+                    'token': code.text,
+                    'password': password.text,
+                  });
+                  code.clear();
+                  status = t('Complete. Sign in.', 'تم. سجل الدخول.');
+                }),
+              ],
+            ),
           ] else ...[
+            FilledButton.icon(
+              icon: const Icon(Icons.forum_outlined),
+              label: Text(t('Open chat', 'فتح المحادثات')),
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        ChatPage(api: api, keys: keys, ar: widget.ar),
+                  ),
+                );
+                if (mounted) setState(() {});
+              },
+            ),
             Text(
               t('Provider credentials', 'مفاتيح المزوّدين'),
               style: Theme.of(context).textTheme.headlineSmall,
@@ -145,6 +206,9 @@ class _Home extends State<Home> {
                           "credentials/${k['id']}/test",
                           'POST',
                         );
+                        tested = k['id'];
+                        discovered = r['models'];
+                        chosen = discovered.firstOrNull;
                         status =
                             t('Models returned', 'عدد النماذج') +
                             ' ' +
@@ -190,6 +254,30 @@ class _Home extends State<Home> {
                   ),
                 ],
               ),
+            if (chosen != null) ...[
+              DropdownButton<String>(
+                isExpanded: true,
+                value: chosen,
+                items: [
+                  for (final m in discovered)
+                    DropdownMenuItem(value: m as String, child: Text(m)),
+                ],
+                onChanged: (v) => setState(() => chosen = v),
+              ),
+              button(
+                t(
+                  'Verify model · one-token request',
+                  'تحقق من النموذج · طلب برمز واحد',
+                ),
+                () async {
+                  await api.call('credentials/$tested/verify-model', 'POST', {
+                    'model': chosen,
+                  });
+                  chosen = null;
+                  status = t('Verified', 'تم التحقق');
+                },
+              ),
+            ],
             if (providers.isNotEmpty)
               DropdownButton<String>(
                 value: provider,
@@ -205,7 +293,14 @@ class _Home extends State<Home> {
                     : (p) => setState(() => provider = p!),
               ),
             field(t('Label', 'اسم المفتاح'), label),
-            field(t('New API key', 'مفتاح API جديد'), keyText, secret: true),
+            field(
+              t(
+                'New API key (Cloudflare: account ID:token)',
+                'مفتاح جديد (Cloudflare: معرّف الحساب:الرمز)',
+              ),
+              keyText,
+              secret: true,
+            ),
             button(t('Save key', 'حفظ المفتاح'), () async {
               final data = {
                 'label': label.text,
@@ -225,11 +320,62 @@ class _Home extends State<Home> {
                 onPressed: () => setState(clearKey),
                 child: Text(t('Cancel', 'إلغاء')),
               ),
+            ExpansionTile(
+              title: Text(t('Delete account', 'حذف الحساب')),
+              children: [
+                field(
+                  t('Confirm password', 'تأكيد كلمة المرور'),
+                  password,
+                  secret: true,
+                ),
+                button(
+                  t('Delete account permanently', 'حذف الحساب نهائيًا'),
+                  () async {
+                    if (await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: Text(
+                              t(
+                                'Delete account and conversations?',
+                                'حذف الحساب والمحادثات؟',
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: Text(t('Cancel', 'إلغاء')),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: Text(t('Delete', 'حذف')),
+                              ),
+                            ],
+                          ),
+                        ) !=
+                        true)
+                      return;
+                    await api.call('accounts/delete', 'POST', {
+                      'password': password.text,
+                    });
+                    password.clear();
+                    api.token = null;
+                    clearKey();
+                    keys = [];
+                    chosen = null;
+                    tested = null;
+                    discovered = [];
+                  },
+                ),
+              ],
+            ),
             button(t('Sign out', 'خروج'), () async {
               await api.call('sessions', 'DELETE');
               api.token = null;
               clearKey();
               keys = [];
+              chosen = null;
+              tested = null;
+              discovered = [];
             }),
           ],
           if (status.isNotEmpty)

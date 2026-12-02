@@ -14,10 +14,8 @@ Send JSON and X-Nova-Request: 1 on mutations. Browser requests must originate fr
 | /api/admin/* | Enumerate users, enable/disable ordinary accounts, configure providers and models, list audit events and aggregate usage |
 | /api/health/live and /api/health/ready | Process liveness and database migration/Redis readiness |
 
-Collection offsets start at zero. Messages default to 50 per page with a maximum of 100. POST messages?stream=true emits a message event with JSON content and then done. The upstream call currently completes before this stream starts. Missing or foreign-owned credentials return the same 404. Rejected keys return 422, quota/rate errors 429, unavailable upstreams 502 and disabled providers/models 409.
+Collection offsets start at zero. Messages default to 50 per page with a maximum of 100. POST messages?stream=true requires request_id and emits delta events followed by done or error. Revision 0002 streams incremental deltas. See [the product protocol](product.md). Missing or foreign-owned credentials return the same 404. Rejected keys return 422, quota/rate errors 429, unavailable upstreams 502 and disabled providers/models 409.
 
 ## Provider onboarding
 
-Gemini, Groq, Cerebras, OpenRouter, NVIDIA, Cloudflare Workers AI and Hugging Face have registry identities. Only Groq has candidate adapter code. It lists models at the fixed HTTPS Groq endpoint. LiteLLM receives an internal service token and a per-request upstream key, and translates the Groq model alias to the fixed OpenAI-compatible endpoint. The two-key proxy test exercises this configuration against a local mock.
-
-For each new adapter implement catalog and infer, restrict upstream hosts, declare supported capabilities, and map authentication, exhaustion, timeouts and malformed replies to safe codes. Include provider-specific account identifiers as validated credential fields if required. Never accept arbitrary URLs. Verify two-user forwarding and isolation in CI. Before enabling a provider, exercise real authentication, catalog and one authorized low-cost inference in staging, verify usage and revoke the test key. Keep unknown context windows null and pricing unknown until verified against the actual hosted offering. Do not publish user keys or transcripts as evidence.
+See [provider verification, credential scope and release gates](product.md).

@@ -44,3 +44,50 @@ class Api {
     }
   }
 }
+
+class ChatStream {
+  HttpClient? _client;
+  bool stopped = false;
+  void stop() {
+    stopped = true;
+    _client?.close(force: true);
+  }
+
+  Stream<String> receive(Api api, String id, Map<String, dynamic> data) async* {
+    final uri = Uri.parse(
+      '${api.origin}/api/conversations/$id/messages?stream=true',
+    );
+    if (uri.scheme != 'https') throw StateError('HTTPS required');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    _client = client;
+    try {
+      final req = await client.postUrl(uri);
+      req.followRedirects = false;
+      req.headers.contentType = ContentType.json;
+      req.headers.set('Authorization', 'Bearer ${api.token}');
+      req.headers.set('X-Nova-Request', '1');
+      req.write(jsonEncode(data));
+      final res = await req.close().timeout(const Duration(seconds: 35));
+      if (res.statusCode == 401) api.token = null;
+      if (res.statusCode != 200)
+        throw HttpException('Request failed (${res.statusCode})');
+      String event = '';
+      bool done = false;
+      await for (final line
+          in res
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())
+              .timeout(const Duration(seconds: 35))) {
+        if (line.startsWith('event: ')) event = line.substring(7);
+        if (!line.startsWith('data: ')) continue;
+        final frame = jsonDecode(line.substring(6));
+        if (event == 'delta') yield frame['text'] as String;
+        if (event == 'done') done = true;
+        if (event == 'error') throw const HttpException('Provider unavailable');
+      }
+      if (!done) throw const HttpException('Incomplete stream');
+    } finally {
+      client.close(force: true);
+    }
+  }
+}

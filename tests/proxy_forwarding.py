@@ -25,6 +25,28 @@ def main():
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append(self.headers.get("Authorization"))
+            if body.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for piece, reason in [("hello", None), (" world", None), ("", "stop")]:
+                    frame = {
+                        "id": "mock",
+                        "created": 1,
+                        "object": "chat.completion.chunk",
+                        "model": "mock-model",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"content": piece},
+                                "finish_reason": reason,
+                            }
+                        ],
+                    }
+                    self.wfile.write(("data: " + json.dumps(frame) + "\n\n").encode())
+                    self.wfile.flush()
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
             reply = {
                 "id": "mock",
                 "object": "chat.completion",
@@ -52,9 +74,9 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     token = "sk-" + secrets.token_hex(32)
     config = yaml.safe_load(Path("services/ai-router/config.yaml").read_text())
-    config["model_list"][0]["litellm_params"]["api_base"] = (
-        f"http://127.0.0.1:{server.server_port}/v1"
-    )
+    mock_base = f"http://127.0.0.1:{server.server_port}/v1"
+    for entry in config["model_list"]:
+        entry["litellm_params"]["api_base"] = mock_base
     root = "http://127.0.0.1:19420"
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "gateway.yaml"
@@ -92,32 +114,55 @@ def main():
                         time.sleep(0.5)
                 else:
                     raise RuntimeError("Gateway readiness timeout")
-                keys = [secrets.token_urlsafe(32) for _ in range(2)]
-                for key in keys:
-                    payload = {
-                        "model": "groq/mock-model",
-                        "api_key": key,
-                        "messages": [{"role": "user", "content": "test"}],
-                        "disable_fallbacks": True,
-                        "num_retries": 0,
-                        "max_tokens": 1024,
-                    }
-                    request = Request(
-                        root + "/v1/chat/completions",
-                        data=json.dumps(payload).encode(),
-                        headers={
-                            "Authorization": "Bearer " + token,
-                            "Content-Type": "application/json",
-                        },
-                    )
-                    with urlopen(request, timeout=20) as response:
-                        assert (
-                            json.load(response)["choices"][0]["message"]["content"]
-                            == "ok"
+                expected = []
+                for entry in config["model_list"]:
+                    provider = entry["model_name"].split("/")[0]
+                    for stream in (False, True):
+                        key = secrets.token_urlsafe(32)
+                        expected.append("Bearer " + key)
+                        payload = {
+                            "model": provider + "/mock-model",
+                            "stream": stream,
+                            "api_key": key,
+                            "messages": [{"role": "user", "content": "test"}],
+                            "disable_fallbacks": True,
+                            "num_retries": 0,
+                            "max_tokens": 32,
+                        }
+                        request = Request(
+                            root + "/v1/chat/completions",
+                            data=json.dumps(payload).encode(),
+                            headers={
+                                "Authorization": "Bearer " + token,
+                                "Content-Type": "application/json",
+                            },
                         )
-                if seen != ["Bearer " + key for key in keys]:
-                    raise AssertionError("Per-request credential mismatch")
-                print("Two distinct request credentials verified at mock provider")
+                        with urlopen(request, timeout=20) as response:
+                            if stream:
+                                frames = [
+                                    line[5:].strip()
+                                    for line in response.read().decode().splitlines()
+                                    if line.startswith("data:")
+                                ]
+                                assert frames[-1] == "[DONE]"
+                                output = "".join(
+                                    (choice["delta"].get("content") or "")
+                                    for line in frames[:-1]
+                                    for choice in json.loads(line)["choices"]
+                                )
+                                assert output == "hello world"
+                            else:
+                                assert (
+                                    json.load(response)["choices"][0]["message"][
+                                        "content"
+                                    ]
+                                    == "ok"
+                                )
+                if seen != expected:
+                    raise AssertionError("Wrong upstream credential or additional call")
+                print(
+                    "Seven provider aliases forwarded fourteen distinct keys in normal and streaming mode"
+                )
                 print(
                     next(
                         line

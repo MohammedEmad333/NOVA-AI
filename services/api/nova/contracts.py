@@ -15,6 +15,10 @@ class Provider(Identifier):
 
 
 class Model(Identifier):
+    credential_id: str
+    last_verified: int
+    credential_type: str
+    streaming: bool | None = None
     provider: str
     remote_id: str
     capabilities: list[str]
@@ -33,6 +37,7 @@ class Conversation(Identifier):
 
 
 class Message(Identifier):
+    outcome: str
     role: str
     content: str
     created: int

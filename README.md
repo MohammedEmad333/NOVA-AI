@@ -1,6 +1,6 @@
 # NOVA AI
 
-NOVA AI is a Web and Android foundation for user-funded AI inference. Each completion requires a signed-in user, their own stored provider credential, and an available model registered for that provider. All seven provider entries start disabled. The initial Groq-compatible adapter is under verification.
+NOVA AI is a Web and Android foundation for user-funded AI inference. Each completion requires a signed-in user, their own stored provider credential, and an available model registered for that provider. All seven provider entries start disabled. Seven provider adapters support discovery and chat. Live provider acceptance is pending. See [product behavior and release gates](docs/architecture/product.md).
 
 | Component | Entry point |
 | --- | --- |
