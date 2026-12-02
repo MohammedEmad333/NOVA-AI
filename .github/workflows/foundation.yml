@@ -80,7 +80,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
-      - run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git --redact /repo
+      - name: Scan git history for secrets (redacted diagnostics)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks-report"
+          if docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/gitleaks-report:/reports" zricethezav/gitleaks:v8.24.3 git --redact --report-format json --report-path /reports/findings.json /repo; then
+            scan_status=0
+          else
+            scan_status=$?
+          fi
+          python - "$RUNNER_TEMP/gitleaks-report/findings.json" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          report = pathlib.Path(sys.argv[1])
+          findings = json.loads(report.read_text()) if report.exists() else []
+          for item in findings:
+              print(
+                  "GITLEAKS_FINDING",
+                  "rule=" + str(item.get("RuleID", "unknown")),
+                  "file=" + str(item.get("File", "unknown")),
+                  "line=" + str(item.get("StartLine", "unknown")),
+                  "commit=" + str(item.get("Commit", "unknown")),
+              )
+          print("GITLEAKS_FINDING_COUNT=" + str(len(findings)))
+          PY
+          exit "$scan_status"
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install pip-audit
