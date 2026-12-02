@@ -5,4 +5,4 @@ Accepted decisions are historical records. Do not rewrite an accepted ADR to cha
 | ADR | Decision | Status |
 |---|---|---|
 | [0001](0001-byok-only-provider-inference.md) | BYOK-only remote inference through a private gateway | Accepted |
-| [0002](0002-yalla-production-deployment.md) | Isolated ARM64 production stack on Yalla using immutable GHCR images | Accepted |
+| [0002](0002-yalla-production-deployment.md) | Direct production on Yalla using isolated ARM64 Compose and immutable GHCR images | Accepted |
