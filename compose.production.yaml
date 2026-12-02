@@ -1,5 +1,6 @@
-# Production overlay. Do not use the base build configuration on Yalla.
-# Invoke with: docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml
+# Production overlay. Never build application images on the shared Yalla host.
+# Invoke with:
+# docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml
 services:
   capacity:
     cpus: 0.05
@@ -14,20 +15,20 @@ services:
 
   migrate:
     image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
-    build: null
+    build: !reset null
     pull_policy: always
     cpus: 0.10
 
   gateway:
     image: ghcr.io/mohammedemad333/nova-ai-gateway:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
-    build: null
+    build: !reset null
     pull_policy: always
     restart: unless-stopped
     cpus: 0.20
 
   api:
     image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
-    build: null
+    build: !reset null
     pull_policy: always
     restart: unless-stopped
     cpus: 0.30
@@ -38,21 +39,21 @@ services:
 
   discovery:
     image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
-    build: null
+    build: !reset null
     pull_policy: always
     restart: unless-stopped
     cpus: 0.05
 
   mail:
     image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
-    build: null
+    build: !reset null
     pull_policy: always
     restart: unless-stopped
     cpus: 0.05
 
   web:
     image: ghcr.io/mohammedemad333/nova-ai-web:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
-    build: null
+    build: !reset null
     pull_policy: always
     restart: unless-stopped
     cpus: 0.15
