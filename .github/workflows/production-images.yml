@@ -1,6 +1,16 @@
 name: Publish production images
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "services/api/**"
+      - "services/ai-router/**"
+      - "apps/web/**"
+      - "packages/**"
+      - "compose.yaml"
+      - "compose.production.yaml"
+      - ".github/workflows/production-images.yml"
   workflow_dispatch:
 
 permissions:
@@ -81,4 +91,6 @@ jobs:
             echo "| API | `ghcr.io/mohammedemad333/nova-ai-api:$SHA` | `$API` |"
             echo "| Gateway | `ghcr.io/mohammedemad333/nova-ai-gateway:$SHA` | `$GATEWAY` |"
             echo "| Web | `ghcr.io/mohammedemad333/nova-ai-web:$SHA` | `$WEB` |"
+            echo
+            echo "Publishing only. No Yalla deployment or DNS/Caddy changes are performed."
           } >> "$GITHUB_STEP_SUMMARY"
