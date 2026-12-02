@@ -1,0 +1,87 @@
+name: Platform foundation
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: test_nova}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres@localhost/test_nova
+      REDIS_URL: redis://localhost
+      PYTHONPATH: services/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -r services/api/requirements.txt pytest ruff
+      - run: ruff check services tests packages/shared-types
+      - run: |
+          alembic -c services/api/alembic.ini upgrade head
+          alembic -c services/api/alembic.ini downgrade base
+          alembic -c services/api/alembic.ini upgrade head
+          export NOVA_MASTER_KEY="$(openssl rand -base64 32)" GATEWAY_TOKEN="$(openssl rand -hex 32)"
+          pytest -q tests
+          python packages/shared-types/export.py
+          git diff --exit-code packages/shared-types/openapi.json
+  forwarding:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install 'litellm[proxy]==1.111.1'
+      - run: python tests/proxy_forwarding.py
+  web:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: apps/web}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm audit --audit-level=high
+  android:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: apps/mobile}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.1', channel: stable}
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --debug
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          export NOVA_DB_PASSWORD="$(openssl rand -hex 24)" POSTGRES_PASSWORD="$(openssl rand -hex 24)" NOVA_MASTER_KEY="$(openssl rand -base64 32)" GATEWAY_TOKEN="$(openssl rand -hex 32)"
+          docker compose config -q
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git --redact /repo
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install pip-audit
+      - run: pip-audit -r services/api/requirements.txt
+      - run: |
+          echo 'litellm[proxy]==1.111.1' > "$RUNNER_TEMP/gateway.txt"
+          pip-audit -r "$RUNNER_TEMP/gateway.txt"
