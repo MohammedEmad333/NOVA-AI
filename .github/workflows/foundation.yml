@@ -104,9 +104,9 @@ jobs:
                   "line=" + str(item.get("StartLine", "unknown")),
                   "commit=" + str(item.get("Commit", "unknown")),
               )
-          print("GITLEAKS_FINDING_COUNT=" + str(len(findings))
-              for item in findings:
-                  print("GITLEAKS_FINGERPRINT=" + str(item.get("Fingerprint", "unknown"))))
+          print("GITLEAKS_FINDING_COUNT=" + str(len(findings)))
+          for item in findings:
+              print("GITLEAKS_FINGERPRINT=" + str(item.get("Fingerprint", "unknown")))
           PY
           exit "$scan_status"
       - uses: actions/setup-python@v5
