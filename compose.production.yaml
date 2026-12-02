@@ -3,35 +3,35 @@
 # docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml
 services:
   capacity:
-    cpus: 0.05
+    cpus: 0.02
 
   db:
     restart: unless-stopped
-    cpus: 0.15
+    cpus: 0.10
 
   redis:
     restart: unless-stopped
-    cpus: 0.05
+    cpus: 0.03
 
   migrate:
     image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
     build: !reset null
     pull_policy: always
-    cpus: 0.10
+    cpus: 0.05
 
   gateway:
     image: ghcr.io/mohammedemad333/nova-ai-gateway:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
     build: !reset null
     pull_policy: always
     restart: unless-stopped
-    cpus: 0.20
+    cpus: 0.15
 
   api:
     image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
     build: !reset null
     pull_policy: always
     restart: unless-stopped
-    cpus: 0.30
+    cpus: 0.25
 
   ingress:
     restart: unless-stopped
@@ -42,18 +42,18 @@ services:
     build: !reset null
     pull_policy: always
     restart: unless-stopped
-    cpus: 0.05
+    cpus: 0.04
 
   mail:
     image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
     build: !reset null
     pull_policy: always
     restart: unless-stopped
-    cpus: 0.05
+    cpus: 0.03
 
   web:
     image: ghcr.io/mohammedemad333/nova-ai-web:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
     build: !reset null
     pull_policy: always
     restart: unless-stopped
-    cpus: 0.15
+    cpus: 0.08
