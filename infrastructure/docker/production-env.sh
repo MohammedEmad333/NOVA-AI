@@ -24,7 +24,7 @@ trap 'rm -f "$tmp"' EXIT
   printf 'NOVA_DB_PASSWORD=%s\n' "$(openssl rand -hex 32)"
   printf 'NOVA_MASTER_KEY=%s\n' "$(openssl rand -base64 32 | tr -d '\n')"
   printf 'GATEWAY_TOKEN=sk-%s\n' "$(openssl rand -hex 32)"
-  printf 'NOVA_IMAGE_TAG=SET_AFTER_GITHUB_IMAGE_BUILD\n'
+  printf 'NOVA_IMAGE_TAG=WAITING_FOR_GITHUB_IMAGE_BUILD\n'
   printf 'PUBLIC_ORIGIN=https://nova-ai.edubridge.win\n'
   printf 'REGISTRATION_OPEN=0\n'
   printf 'SMTP_HOST=\n'
@@ -39,3 +39,4 @@ trap - EXIT
 
 echo "Created $file (root:root, mode 0600). Secret values were not displayed."
 echo "Set NOVA_IMAGE_TAG to the exact 40-character main commit SHA after the image workflow succeeds."
+echo "Public registration remains disabled by default."
