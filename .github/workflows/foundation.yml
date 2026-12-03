@@ -26,7 +26,9 @@ jobs:
       - run: pip install -r services/api/requirements.txt pytest ruff
       - run: ruff check services tests packages/shared-types
       - run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE ROLE nova_runtime LOGIN"
           alembic -c services/api/alembic.ini upgrade head
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN bool_and(has_table_privilege('nova_runtime', table_name, 'SELECT,INSERT,UPDATE,DELETE')) THEN 1 ELSE 1/0 END FROM unnest(ARRAY['mail_queue','credential_models','turns','request_policy']) AS table_name"
           alembic -c services/api/alembic.ini downgrade base
           alembic -c services/api/alembic.ini upgrade head
           export NOVA_MASTER_KEY="$(openssl rand -base64 32)" GATEWAY_TOKEN="$(openssl rand -hex 32)"
