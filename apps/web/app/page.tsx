@@ -8,10 +8,10 @@ type Key = { id: string; label: string; provider: string };
 const PROVIDER_KEY_URLS: Record<string, string> = {
   gemini: "https://aistudio.google.com/app/apikey",
   groq: "https://console.groq.com/keys",
-  cerebras: "https://cloud.cerebras.ai/platform/api-keys",
+  cerebras: "https://cloud.cerebras.ai/platform",
   openrouter: "https://openrouter.ai/keys",
   nvidia: "https://build.nvidia.com/settings/keys",
-  cloudflare: "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
+  cloudflare: "https://developers.cloudflare.com/workers-ai/get-started/rest-api/",
   huggingface: "https://huggingface.co/settings/tokens",
 };
 export default function Home() {
