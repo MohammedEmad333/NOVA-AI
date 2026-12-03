@@ -9,7 +9,7 @@ const PROVIDER_KEY_URLS: Record<string, string> = {
   gemini: "https://aistudio.google.com/app/apikey",
   groq: "https://console.groq.com/keys",
   cerebras: "https://cloud.cerebras.ai/",
-  openrouter: "https://openrouter.ai/keys",
+  openrouter: "https://openrouter.ai/settings/keys",
   nvidia: "https://build.nvidia.com/settings/keys",
   cloudflare: "https://dash.cloudflare.com/profile/api-tokens",
   huggingface: "https://huggingface.co/settings/tokens",
@@ -214,9 +214,10 @@ export default function Home() {
             }}
           >
             <div className="provider-picker">
-              <label>
+              <label htmlFor="provider-select">
                 {t("Provider", "المزوّد")}
                 <select
+                  id="provider-select"
                   name="provider"
                   disabled={!!edit}
                   value={activeProvider}
