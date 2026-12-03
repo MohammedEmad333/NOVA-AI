@@ -4,6 +4,16 @@ import { api } from "../../../packages/api-client";
 import Thread from "./thread";
 import Recovery from "./recovery";
 type Key = { id: string; label: string; provider: string };
+
+const PROVIDER_KEY_URLS: Record<string, string> = {
+  gemini: "https://aistudio.google.com/app/apikey",
+  groq: "https://console.groq.com/keys",
+  cerebras: "https://cloud.cerebras.ai/platform/api-keys",
+  openrouter: "https://openrouter.ai/keys",
+  nvidia: "https://build.nvidia.com/settings/keys",
+  cloudflare: "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
+  huggingface: "https://huggingface.co/settings/tokens",
+};
 export default function Home() {
   const [ar, setAr] = useState(false),
     [keys, setKeys] = useState<Key[] | null>(null),
@@ -11,15 +21,23 @@ export default function Home() {
     [status, setStatus] = useState(""),
     [busy, setBusy] = useState(false),
     [signup, setSignup] = useState(false),
-    [edit, setEdit] = useState<Key | null>(null);
+    [edit, setEdit] = useState<Key | null>(null),
+    [selectedProvider, setSelectedProvider] = useState("gemini");
   const t = (en: string, arabic: string) => (ar ? arabic : en);
+  const activeProvider = edit?.provider ?? selectedProvider;
   const [chat,setChat]=useState(true),[dark,setDark]=useState(false),[probe,setProbe]=useState<{id:string;models:string[]}|null>(null);
   async function refresh() {
     const [k, p] = await Promise.all([
       api<Key[]>("credentials"),
       api<{ id: string }[]>("providers"),
     ]);
-    setProviders(p.map((v) => v.id));
+    const availableProviders = p.map((v) => v.id);
+    setProviders(availableProviders);
+    setSelectedProvider((current) =>
+      availableProviders.includes(current)
+        ? current
+        : availableProviders[0] ?? "gemini",
+    );
     setKeys(k);
   }
   useEffect(() => {
@@ -147,7 +165,14 @@ export default function Home() {
                 >
                   {t("Test", "اختبار")}
                 </button>
-                <button onClick={() => setEdit(k)}>{t("Edit", "تعديل")}</button>
+                <button
+                  onClick={() => {
+                    setSelectedProvider(k.provider);
+                    setEdit(k);
+                  }}
+                >
+                  {t("Edit", "تعديل")}
+                </button>
                 <button
                   disabled={busy}
                   onClick={() => {
@@ -188,18 +213,40 @@ export default function Home() {
               });
             }}
           >
-            <label>
-              {t("Provider", "المزوّد")}
-              <select
-                name="provider"
-                disabled={!!edit}
-                defaultValue={edit?.provider}
-              >
-                {providers.map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-            </label>
+            <div className="provider-picker">
+              <label>
+                {t("Provider", "المزوّد")}
+                <select
+                  name="provider"
+                  disabled={!!edit}
+                  value={activeProvider}
+                  onChange={(event) => setSelectedProvider(event.target.value)}
+                >
+                  {providers.map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+              {PROVIDER_KEY_URLS[activeProvider] && (
+                <a
+                  className="provider-key-link"
+                  href={PROVIDER_KEY_URLS[activeProvider]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t("Get API Key", "الحصول على مفتاح API")}
+                  <span aria-hidden="true">↗</span>
+                </a>
+              )}
+            </div>
+            {activeProvider === "cloudflare" && (
+              <small className="provider-help">
+                {t(
+                  "Create a Workers AI token and copy your Account ID. Enter both as account_id:token.",
+                  "أنشئ رمز Workers AI وانسخ Account ID. أدخلهما معًا بالصيغة account_id:token.",
+                )}
+              </small>
+            )}
             <label>
               {t("Label", "اسم المفتاح")}
               <input
