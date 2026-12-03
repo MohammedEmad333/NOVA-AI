@@ -348,7 +348,7 @@ def ready():
     try:
         with engine.connect() as db:
             if (
-                db.scalar(sql.text("select version_num from alembic_version")) != "0002"
+                db.scalar(sql.text("select version_num from alembic_version")) != "0003"
                 or not cache.ping()
             ):
                 raise RuntimeError()
