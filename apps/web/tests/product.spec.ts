@@ -38,8 +38,8 @@ test('account, credential controls, incremental chat and RTL history',async({pag
   cloudflare:'https://dash.cloudflare.com/profile/api-tokens',
   huggingface:'https://huggingface.co/settings/tokens',
  };
+ await expect(page.locator('#provider-select')).toHaveValue('gemini');
  for(const [provider,url] of Object.entries(providerLinks)){
-  await expect(page.locator('#provider-select')).toHaveValue('gemini');
   await page.locator('#provider-select').selectOption(provider);
   const link=page.getByRole('link',{name:'Get API Key'});
   await expect(link).toHaveAttribute('href',url);
