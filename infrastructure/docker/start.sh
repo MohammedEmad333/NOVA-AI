@@ -14,6 +14,10 @@ tag=$(awk -F= '$1 == "NOVA_IMAGE_TAG" {print $2; exit}' "$env_file")
   echo "NOVA_IMAGE_TAG must be the exact 40-character image commit SHA."
   exit 1
 }
+[[ "$tag" == "d74e10666fe5601255110c6ed21448cbe4da2ac1" ]] || {
+  echo "STOP: this reviewed startup script is pinned to the currently approved release."
+  exit 1
+}
 
 if [[ "${NOVA_PRODUCTION_APPROVED:-}" != "1" ]]; then
   read -r -p 'Type DEPLOY NOVA-AI to start the production stack: ' answer
@@ -23,8 +27,29 @@ fi
 bash infrastructure/docker/preflight.sh
 compose=(docker compose -p nova-ai --env-file "$env_file" -f compose.yaml -f compose.production.yaml)
 "${compose[@]}" config -q
-"${compose[@]}" pull
-"${compose[@]}" up -d --no-build --wait --wait-timeout 300
+
+# sudo Docker normally reads /root/.docker/config.json, not ubuntu's GH CLI
+# credential. Use a root-only temporary Docker config and stream the existing
+# ubuntu GH CLI token through stdin. Never print it or place it in argv/history.
+tmp=$(mktemp -d /run/nova-ai-docker.XXXXXX)
+chmod 0700 "$tmp"
+cleanup() {
+  docker --config "$tmp" logout ghcr.io >/dev/null 2>&1 || true
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT HUP INT TERM
+
+login=$(sudo -u ubuntu -H gh api --hostname github.com user --jq .login)
+[[ "$login" == "MohammedEmad333" ]] || {
+  echo "STOP: ubuntu GH CLI identity is not MohammedEmad333."
+  exit 1
+}
+
+sudo -u ubuntu -H gh auth token --hostname github.com |
+  DOCKER_CONFIG="$tmp" docker login ghcr.io --username MohammedEmad333 --password-stdin
+
+DOCKER_CONFIG="$tmp" "${compose[@]}" pull
+DOCKER_CONFIG="$tmp" "${compose[@]}" up -d --no-build --wait --wait-timeout 300
 "${compose[@]}" ps
 
 curl --fail --silent --show-error http://127.0.0.1:8201/api/health/ready
