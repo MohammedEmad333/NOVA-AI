@@ -152,7 +152,7 @@ Each provider needs its own live acceptance result. Mock CI tests are not live-p
 
 ## 10. Rollback
 
-Before migrations, record the previous image SHA and encrypted backup. If application startup fails, inspect only nova-ai containers and logs, redact sensitive values, and roll back the image tag to the previously recorded SHA only after confirming database compatibility. Migration 0002 is not automatically reversed as a deployment rollback. Do not downgrade production schema blindly. If database restore is required, restore to a separate database first and obtain a reviewed cutover plan.
+Before migrations, record the previous image SHA and encrypted backup. If application startup fails, inspect only nova-ai containers and logs, redact sensitive values, and roll back the image tag to the previously recorded SHA only after confirming database compatibility. Migrations 0002 and 0003 are not automatically reversed as a deployment rollback. Do not downgrade production schema blindly. If database restore is required, restore to a separate database first and obtain a reviewed cutover plan.
 
 ## 11. Direct-production decision
 
