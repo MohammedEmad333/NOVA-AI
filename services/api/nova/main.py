@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import time
+import traceback
 from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import UUID, uuid4
@@ -87,7 +88,28 @@ async def guard(req, call_next):
         req._body = bytes(body)
     try:
         resp = await call_next(req)
-    except Exception:
+    except Exception as exc:
+        # Record enough server-side context to locate unexpected failures without
+        # logging exception messages, request bodies, provider keys or prompts.
+        frames = traceback.extract_tb(exc.__traceback__)
+        logging.getLogger("uvicorn.error").error(
+            json.dumps(
+                {
+                    "event": "request_exception",
+                    "method": req.method,
+                    "path": req.url.path,
+                    "error_type": type(exc).__name__,
+                    "frames": [
+                        {
+                            "file": frame.filename.rsplit("/", 1)[-1],
+                            "line": frame.lineno,
+                            "function": frame.name,
+                        }
+                        for frame in frames[-8:]
+                    ],
+                }
+            )
+        )
         resp = JSONResponse({"detail": "service_unavailable"}, 503)
     route = req.scope.get("route")
     logging.getLogger("uvicorn.error").info(
