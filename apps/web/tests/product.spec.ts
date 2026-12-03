@@ -55,7 +55,7 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  await page.getByRole('button',{name:'New conversation'}).click();await page.getByRole('navigation').getByRole('button',{name:'Hello'}).click();await expect(page.locator('.bubble.assistant')).toContainText('First chunk arrived');
  await page.getByRole('button',{name:'العربية'}).click();await expect(page.locator('html')).toHaveAttribute('dir','rtl');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
- await page.getByRole('button',{name:'Keys & account'}).click();
+ await page.getByRole('button',{name:'المفاتيح والحساب'}).click();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  }finally{server.closeAllConnections();server.close()}
 });
