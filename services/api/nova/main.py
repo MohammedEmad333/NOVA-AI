@@ -35,6 +35,29 @@ origin = os.environ.get("PUBLIC_ORIGIN", "https://nova-ai.edubridge.win")
 cookie = "__Host-nova"
 
 
+def _log_unexpected(req: Request, exc: Exception) -> None:
+    route = req.scope.get("route")
+    frames = traceback.extract_tb(exc.__traceback__)
+    logging.getLogger("uvicorn.error").error(
+        json.dumps(
+            {
+                "event": "request_exception",
+                "method": req.method,
+                "route": getattr(route, "path", "unmatched"),
+                "error_type": type(exc).__name__,
+                "frames": [
+                    {
+                        "file": frame.filename.rsplit("/", 1)[-1],
+                        "line": frame.lineno,
+                        "function": frame.name,
+                    }
+                    for frame in frames[-8:]
+                ],
+            }
+        )
+    )
+
+
 def now():
     return int(time.time())
 
@@ -89,27 +112,7 @@ async def guard(req, call_next):
     try:
         resp = await call_next(req)
     except Exception as exc:
-        # Record enough server-side context to locate unexpected failures without
-        # logging exception messages, request bodies, provider keys or prompts.
-        frames = traceback.extract_tb(exc.__traceback__)
-        logging.getLogger("uvicorn.error").error(
-            json.dumps(
-                {
-                    "event": "request_exception",
-                    "method": req.method,
-                    "path": req.url.path,
-                    "error_type": type(exc).__name__,
-                    "frames": [
-                        {
-                            "file": frame.filename.rsplit("/", 1)[-1],
-                            "line": frame.lineno,
-                            "function": frame.name,
-                        }
-                        for frame in frames[-8:]
-                    ],
-                }
-            )
-        )
+        _log_unexpected(req, exc)
         resp = JSONResponse({"detail": "service_unavailable"}, 503)
     route = req.scope.get("route")
     logging.getLogger("uvicorn.error").info(
@@ -140,6 +143,7 @@ def invalid(req, exc):
 
 @app.exception_handler(Exception)
 def unexpected(req, exc):
+    _log_unexpected(req, exc)
     return JSONResponse({"detail": "service_unavailable"}, 503)
 
 
