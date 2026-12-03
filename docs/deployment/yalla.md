@@ -60,10 +60,16 @@ The current mail implementation uses SMTP over implicit TLS on port 465. Verify 
 
 The GHCR packages must remain private. Authenticate the Yalla host with an approved token with read:packages access to this repository's packages. Use an interactive login so the token is not in command history:
 
+The production startup script runs as root and therefore cannot rely on the ubuntu user's default Docker credential store. It verifies the ubuntu GitHub CLI identity, streams that user's existing token to Docker login through stdin, and uses a temporary root-only Docker config under /run. The temporary config is removed on exit. Do not manually copy the token into root's Docker config.
+
 ~~~sh
-gh auth refresh -s read:packages
-gh auth token | docker login ghcr.io -u MohammedEmad333 --password-stdin
+gh auth status
+gh api users/MohammedEmad333/packages/container/nova-ai-api --jq .visibility
+gh api users/MohammedEmad333/packages/container/nova-ai-gateway --jq .visibility
+gh api users/MohammedEmad333/packages/container/nova-ai-web --jq .visibility
 ~~~
+
+The startup script performs the private registry login and pull itself after the explicit deployment confirmation. The token is never printed or placed in shell arguments/history.
 
 Do not print or share the token. If gh auth refresh cannot grant package scope, use a separately issued read-only package token entered interactively; never put it in shell arguments or files committed to Git.
 
