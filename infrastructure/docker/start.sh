@@ -14,7 +14,7 @@ tag=$(awk -F= '$1 == "NOVA_IMAGE_TAG" {print $2; exit}' "$env_file")
   echo "NOVA_IMAGE_TAG must be the exact 40-character image commit SHA."
   exit 1
 }
-[[ "$tag" == "d74e10666fe5601255110c6ed21448cbe4da2ac1" ]] || {
+[[ "$tag" == "18d747b26b8f3482635c6812d196a6c6fce96cf1" ]] || {
   echo "STOP: this reviewed startup script is pinned to the currently approved release."
   exit 1
 }
