@@ -159,3 +159,9 @@ Before migrations, record the previous image SHA and encrypted backup. If applic
 The owner explicitly selected direct production on Yalla and rejected a separate staging deployment. No staging stack, staging hostname, or staging DNS record is part of this plan.
 
 Before deployment, compare each image tag and digest with the publication run, confirm package visibility is private, and authenticate as the intended pull identity to verify access to all three digests. The publishing workflow authenticates as GitHub Actions.
+
+### Free routing and existing installations
+
+Apply migrations through 0005 before starting this API version. Revision 0004 initializes existing credentials with a false Free-tier declaration. Revision 0005 adds nullable assistant provider and model fields. Older conversations retain their original text and may have no route metadata. Downgrading removes the new metadata and declarations. Re-verify eligible OpenRouter credential/model pairs with unknown historical pricing.
+
+Automatic requests require a healthy Redis connection for candidate cooldowns. Inspect gateway container exit code, OOMKilled state, health probe status and bounded logs if readiness fails. Gateway dependencies for CI and the container are pinned in services/ai-router/requirements.txt.

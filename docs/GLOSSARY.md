@@ -4,9 +4,12 @@ Terms are listed alphabetically and should be used consistently in code, UI and 
 
 - **API (Application Programming Interface):** HTTPS contract used by Web and Android clients.
 - **ARM64 (AArch64):** 64-bit ARM architecture used by the Yalla host and production images.
+- **Automatic free failover:** Retry a quota-limited chat turn using another eligible credential/model pair. The three-attempt budget includes the first request.
 - **BYOK (Bring Your Own Key):** Each NOVA AI user supplies and owns provider API credentials. NOVA AI has no shared inference credentials and does not pay provider inference charges.
 - **Caddy:** Existing host HTTPS reverse proxy routing the NOVA hostname to localhost-only Web and API ingress ports.
+- **Cooldown:** Redis expiry scoped to one owner, credential, provider and model after a quota response.
 - **Credential:** Encrypted provider API secret owned by one NOVA AI user.
+- **Free-tier attestation:** Credential owner’s declaration about a provider account. Paid-tier upgrades can invalidate it.
 - **Gateway:** Private LiteLLM service forwarding inference with the authenticated user's credential to approved provider endpoints.
 - **GHCR (GitHub Container Registry):** Private registry for versioned NOVA AI container images.
 - **Inference:** Processing a prompt with a remote AI model and returning generated output.
