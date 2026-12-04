@@ -6,6 +6,7 @@ import secrets
 import time
 import traceback
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -370,6 +371,16 @@ def owned(db, table, user, ident):
     return row
 
 
+def credential_owned(db, user, ident):
+    row = db.execute(
+        sql.text("SELECT * FROM credentials WHERE owner=:owner AND id=:id"),
+        {"owner": user, "id": ident},
+    ).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "resource_missing")
+    return SimpleNamespace(**dict(row))
+
+
 def public_key(row):
     return {
         "id": row.id,
@@ -437,7 +448,7 @@ def add_key(body: NewKey, user=Depends(current)):
 @app.put("/api/credentials/{ident}", response_model=dto.Identifier)
 def replace_key(ident: str, body: Key, user=Depends(current)):
     with engine.begin() as db:
-        row = owned(db, s.credentials, user.id, ident)
+        row = credential_owned(db, user.id, ident)
         next_confirmed = (
             row.free_tier_confirmed
             if body.free_tier_confirmed is None
@@ -512,7 +523,7 @@ def adapter(db, row):
 def test_key(ident: str, user=Depends(current)):
     limit("probe", user.id, 10)
     with engine.connect() as db:
-        row = owned(db, s.credentials, user.id, ident)
+        row = credential_owned(db, user.id, ident)
         if row.provider not in free_models.FREE_PROVIDERS:
             raise HTTPException(409, "free_provider_unsupported")
         if not free_models.credential_is_free_eligible(
@@ -561,7 +572,7 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
         raise HTTPException(422, "invalid_model")
     limit("verify-model", user.id, 10)
     with engine.connect() as db:
-        row = owned(db, s.credentials, user.id, ident)
+        row = credential_owned(db, user.id, ident)
         if row.provider not in free_models.FREE_PROVIDERS:
             raise HTTPException(409, "free_provider_unsupported")
         if not free_models.credential_is_free_eligible(
