@@ -185,3 +185,10 @@ jobs:
           docker compose exec -T db createdb -U nova rehearsal
           docker compose exec -T db pg_restore --exit-on-error -U nova -d rehearsal < "$RUNNER_TEMP/nova.dump"
           test "$(docker compose exec -T db psql -U nova -d rehearsal -Atc 'SELECT version_num FROM alembic_version')" = '0005'
+      - name: Diagnose failed ARM64 service health
+        if: failure()
+        run: |
+          docker compose ps -a || true
+          docker compose logs --no-color --tail=200 gateway api migrate || true
+          gateway_id="$(docker compose ps -q gateway)"
+          if [ -n "$gateway_id" ]; then docker inspect "$gateway_id" --format '{{json .State.Health}}' || true; fi

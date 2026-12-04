@@ -12,11 +12,11 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  else if(path==='/api/sessions'){auth=req.method==='POST';}
  else if(path==='/api/accounts/redeem'||path==='/api/accounts/request-code')response={ok:true};
  else if(!auth){status=401;response={detail:'login_required'}}
- else if(path==='/api/providers')response=[{id:'gemini',enabled:true},{id:'groq',enabled:true},{id:'cerebras',enabled:true},{id:'openrouter',enabled:true},{id:'nvidia',enabled:true},{id:'cloudflare',enabled:true},{id:'huggingface',enabled:true}];
- else if(path==='/api/credentials'){if(req.method==='POST')key=true;response=key?[{id:'k',provider:'groq',label:'Personal'}]:[];}
+ else if(path==='/api/providers')response=[{id:'gemini',enabled:true,free_supported:true,free_tier_confirmation_required:true,free_policy:'Gemini Free tier'},{id:'groq',enabled:true,free_supported:true,free_tier_confirmation_required:true,free_policy:'Groq Free tier'},{id:'openrouter',enabled:true,free_supported:true,free_tier_confirmation_required:false,free_policy:'OpenRouter :free only'}];
+ else if(path==='/api/credentials'){if(req.method==='POST')key=true;response=key?[{id:'k',provider:'groq',label:'Personal',free_tier_confirmed:true}]:[];}
  else if(path.endsWith('/test'))response={models:['chat-demo']};
  else if(path.endsWith('/verify-model')){verified=true;response={id:'m'}}
- else if(path==='/api/models')response=verified?[{id:'m',remote_id:'chat-demo',pricing:'unknown'}]:[];
+ else if(path==='/api/models')response=verified?[{id:'m',remote_id:'chat-demo',pricing:'free'}]:[];
  else if(path==='/api/conversations'){if(req.method==='POST')chat=true;response=req.method==='POST'?{id:'c'}:chat?[{id:'c',title:'Hello'}]:[]}
  else if(path.endsWith('/messages')&&req.method==='POST'){
  res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('event: delta\ndata: {"text":"First chunk"}\n\n');finish=()=>{completed=true;res.end('event: delta\ndata: {"text":" arrived"}\n\nevent: done\ndata: {}\n\n')};return;
@@ -33,11 +33,7 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  const providerLinks:Record<string,string>={
   gemini:'https://aistudio.google.com/app/apikey',
   groq:'https://console.groq.com/keys',
-  cerebras:'https://cloud.cerebras.ai/',
   openrouter:'https://openrouter.ai/settings/keys',
-  nvidia:'https://build.nvidia.com/settings/keys',
-  cloudflare:'https://dash.cloudflare.com/profile/api-tokens',
-  huggingface:'https://huggingface.co/settings/tokens',
  };
  await expect(page.locator('#provider-select')).toHaveValue('gemini');
  for(const [provider,url] of Object.entries(providerLinks)){
@@ -48,6 +44,7 @@ test('account, credential controls, incremental chat and RTL history',async({pag
   await expect(link).toHaveAttribute('rel','noopener noreferrer');
  }
  await page.locator('#provider-select').selectOption('groq');
+ await page.locator('input[name="free_tier_confirmed"]').check();
  await page.getByLabel('Label',{exact:true}).fill('Personal');await page.getByLabel(/New API key/).fill('synthetic');await page.getByRole('button',{name:'Save key'}).click();
  await page.getByRole('button',{name:'Test',exact:true}).click();await page.getByRole('button',{name:/Verify model ·/}).click();await page.getByRole('button',{name:'Chat',exact:true}).click();
  await page.getByLabel('Message',{exact:true}).fill('Hello');await page.getByLabel('Message',{exact:true}).press('Enter');await expect(page.locator('.partial')).toHaveText('First chunk');finish();
