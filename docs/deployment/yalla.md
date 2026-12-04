@@ -93,6 +93,30 @@ The PR #7 release is pinned to main commit `18d747b26b8f3482635c6812d196a6c6fce9
 
 All three images were verified as `linux/arm64`, matched the release revision label, and were pulled by the publishing workflow. Do not replace these values with `latest` or a floating tag.
 
+## 5B. Upgrade an existing production installation
+
+Do not use the fresh-install `preflight.sh` or `start.sh` on a host that already runs the NOVA Compose project. The dedicated `infrastructure/docker/upgrade-existing.sh` is for the existing Yalla installation only. It verifies the encrypted backup checksum, asks for confirmation that the downloaded off-host copy was checked, validates the Compose project and service ownership, PostgreSQL volume, healthy database and Redis, available resources, current image revisions, private GHCR access, and the exact ARM64 image digests for release `18d747b26b8f3482635c6812d196a6c6fce96cf1`.
+
+After the upgrade-script PR is reviewed and merged, update the server checkout without restarting containers:
+
+~~~sh
+cd /home/ubuntu/NOVA-AI
+git status --short
+git fetch origin main
+git checkout main
+git pull --ff-only origin main
+~~~
+
+Then run:
+
+~~~sh
+sudo bash infrastructure/docker/upgrade-existing.sh
+~~~
+
+The script saves the previous per-service image references and protected container IDs under `/var/backups/nova-ai-upgrades/`, pulls only NOVA application images, applies additive migrations through 0005, then updates Gateway, Discovery, API, Mail and Web sequentially. It uses `--no-deps` and verifies PostgreSQL, Redis, NOVA ingress and host Caddy retain their original container IDs. It does not invoke fresh-install preflight, change DNS/Caddy, restart the database/cache/ingress, prune resources, or touch unrelated Compose projects.
+
+If application health fails after migration, `infrastructure/docker/rollback-existing.sh` restores the exact previous per-service application image references and previous image tag. It deliberately does not downgrade PostgreSQL. Keep the rollback state file and encrypted backup until acceptance is complete. If application-only rollback does not restore service, stop and prepare a separately reviewed database restore/cutover plan; never restore over the production volume or downgrade schema blindly.
+
 ## 6. First production startup
 
 Startup is a production change. Confirm a current backup destination and recovery-key custody, review the exact commit, image digests, Compose service list, resource budget and host preflight. Then run the deployment script and type its confirmation when prompted:
