@@ -11,6 +11,7 @@ Terms are listed alphabetically and should be used consistently in code, UI and 
 - **GHCR (GitHub Container Registry):** Private registry for versioned NOVA AI container images.
 - **Inference:** Processing a prompt with a remote AI model and returning generated output.
 - **Model catalog:** Provider models discovered and verified for a particular user's credential.
+- **Model verification probe:** A bounded, explicit inference request using the selected user's provider credential to prove that a model can return a usable response.
 - **Provider:** External AI service such as Gemini, Groq, Cerebras, OpenRouter, NVIDIA, Cloudflare Workers AI or Hugging Face.
 - **Runtime database role:** Restricted PostgreSQL account used by the API and mail worker; it cannot claim administrator bootstrap privileges.
 - **SSE (Server-Sent Events):** HTTP streaming format for incremental assistant response events.
