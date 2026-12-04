@@ -143,6 +143,7 @@ def test_inference(client, tenant, monkeypatch):
             )
         )
     calls = []
+    verification_max_tokens = []
     code = 200
 
     def mock(self, method, url, **kwargs):
@@ -155,6 +156,8 @@ def test_inference(client, tenant, monkeypatch):
                 kwargs["json"]["disable_fallbacks"]
                 and kwargs["json"]["model"] == "groq/" + model
             )
+            if kwargs["json"].get("max_tokens") == 32:
+                verification_max_tokens.append(kwargs["json"]["max_tokens"])
             payload = {
                 "choices": [{"message": {"content": "hello"}}],
                 "usage": {"prompt_tokens": 3, "completion_tokens": 2},
@@ -196,6 +199,7 @@ def test_inference(client, tenant, monkeypatch):
     assert client.post(
         "/api/credentials/" + ident + "/verify-model", json={"model": model}
     ).is_success
+    assert verification_max_tokens == [32]
     assert client.get("/api/models").json()[0]["id"] == model
     assert client.post(path, json=args).json()["content"] == "hello"
     assert [r["role"] for r in client.get(path).json()] == ["user", "assistant"]
