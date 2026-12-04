@@ -271,7 +271,14 @@ export default function Home() {
           <details><summary>{t("Delete account","حذف الحساب")}</summary><form onSubmit={e=>{e.preventDefault();const password=new FormData(e.currentTarget).get("password");if(confirm(t("Permanently delete account and conversations?","حذف الحساب والمحادثات نهائيًا؟")))void run(async()=>{await api("accounts/delete","POST",{password});setKeys(null);setProbe(null)})}}><label>{t("Password","كلمة المرور")}<input type="password" name="password" required/></label><button>{t("Delete account","حذف الحساب")}</button></form></details>
         </section>
       )}
-      <p role="status">{status.replaceAll("_", " ")}</p>
+      <p role="status" aria-live="polite" className="status-message">
+        {status === "service_unavailable"
+          ? t(
+              "The server could not complete this action. Check the server diagnostics before retrying.",
+              "تعذّر على الخادم إكمال العملية. افحص سجلات الخادم قبل إعادة المحاولة.",
+            )
+          : status.replaceAll("_", " ")}
+      </p>
     </main>
   );
 }

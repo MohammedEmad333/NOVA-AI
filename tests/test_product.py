@@ -388,3 +388,26 @@ def test_cloudflare_account_relay(monkeypatch):
         ).status_code
         == 422
     )
+
+
+def test_runtime_role_has_product_table_privileges():
+    with engine.connect() as db:
+        role_exists = db.scalar(
+            sa.text("SELECT 1 FROM pg_roles WHERE rolname='nova_runtime'")
+        )
+        if not role_exists:
+            pytest.skip("CI migration role is not provisioned in this database")
+        rows = db.execute(
+            sa.text("""
+                SELECT table_name,
+                       has_table_privilege(
+                           'nova_runtime', table_name,
+                           'SELECT,INSERT,UPDATE,DELETE'
+                       ) AS can_use
+                FROM unnest(ARRAY[
+                    'mail_queue','credential_models','turns','request_policy'
+                ]) AS table_name
+            """)
+        ).all()
+        assert len(rows) == 4
+        assert all(row.can_use for row in rows)

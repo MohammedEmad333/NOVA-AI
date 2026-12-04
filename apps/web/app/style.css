@@ -81,3 +81,187 @@ li {
 .provider-key-link:focus-visible{outline:3px solid #1379b2;outline-offset:2px}
 .provider-help{display:block;color:inherit;opacity:.8;margin-top:-.35rem;overflow-wrap:anywhere}
 @media(max-width:480px){.provider-picker{grid-template-columns:minmax(0,1fr)}.provider-key-link{justify-self:start}}
+
+
+/* Keep provider forms and long model identifiers inside narrow mobile viewports. */
+.nova {
+  width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+}
+.nova section,
+.nova form,
+.nova ul,
+.nova li,
+.studio,
+.studio aside,
+.studio article,
+.toolbar,
+.composer {
+  min-width: 0;
+  max-width: 100%;
+}
+.nova section {
+  width: 100%;
+}
+.nova form {
+  width: 100%;
+}
+.nova input,
+.nova select,
+.nova textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.nova button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.nova ul {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+}
+.nova li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: 0;
+  padding: .75rem 0;
+  border-bottom: 1px solid var(--muted);
+}
+.nova li b {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.nova li button {
+  flex: 1 1 5.5rem;
+}
+.nova .status-message {
+  min-width: 0;
+  max-width: 42rem;
+  margin: 1rem auto;
+  padding: .75rem 1rem;
+  border: 1px solid transparent;
+  border-radius: .75rem;
+  overflow-wrap: anywhere;
+}
+.nova .status-message:empty {
+  display: none;
+}
+.nova .status-message:not(:empty) {
+  border-color: #c68a32;
+  background: #fff7e8;
+  color: #704510;
+}
+.nova.dark .status-message:not(:empty) {
+  border-color: #8d6b35;
+  background: #332a1c;
+  color: #ffe0a8;
+}
+.provider-picker {
+  min-width: 0;
+}
+.provider-picker label {
+  width: 100%;
+}
+@media (max-width: 700px) {
+  .nova {
+    padding: .75rem;
+  }
+  .nova header {
+    flex-wrap: wrap;
+  }
+  .nova section {
+    max-width: none;
+    margin: 1rem 0;
+    padding: 1rem;
+  }
+  .studio {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    margin: .75rem auto;
+    gap: .75rem;
+  }
+  .studio aside {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: .75rem;
+  }
+  .studio aside nav {
+    display: flex;
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    order: 3;
+  }
+  .studio article {
+    width: 100%;
+  }
+  .toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    gap: .65rem;
+  }
+  .toolbar label {
+    width: 100%;
+  }
+  .transcript {
+    width: 100%;
+    max-width: 100%;
+    height: 45vh;
+  }
+  .composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    width: 100%;
+    gap: .5rem;
+  }
+  .composer textarea {
+    min-width: 0;
+    width: 100%;
+  }
+  .provider-picker {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .provider-key-link {
+    width: 100%;
+    justify-self: stretch;
+  }
+}
+@media (max-width: 420px) {
+  .nova {
+    padding: .625rem;
+  }
+  .nova section {
+    padding: .875rem;
+    border-radius: .75rem;
+  }
+  .nova header strong {
+    font-size: .95rem;
+  }
+  .nova li {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nova li b {
+    grid-column: 1 / -1;
+  }
+  .nova li button {
+    width: 100%;
+    min-width: 0;
+  }
+  .composer button {
+    white-space: nowrap;
+  }
+}

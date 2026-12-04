@@ -24,11 +24,12 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(response));
  });
  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
- try{await page.goto('http://127.0.0.1:'+(server.address() as AddressInfo).port);
+ try{await page.setViewportSize({width:390,height:844});await page.goto('http://127.0.0.1:'+(server.address() as AddressInfo).port);
  await page.getByRole('button',{name:'Create an account'}).click();await page.getByLabel('Email',{exact:true}).fill('user@example.invalid');await page.getByLabel('Password (12 characters minimum)').fill('test-password-example');
  await page.getByRole('button',{name:'Register',exact:true}).click();await expect(page.getByRole('status').last()).toContainText('Check your email');
  await page.getByRole('button',{name:'Sign in',exact:true}).click();
  await page.getByRole('button',{name:'Keys & account'}).click();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  const providerLinks:Record<string,string>={
   gemini:'https://aistudio.google.com/app/apikey',
   groq:'https://console.groq.com/keys',
@@ -53,6 +54,8 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  await expect(page.getByRole('button',{name:'Copy',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'New conversation'}).click();await page.getByRole('navigation').getByRole('button',{name:'Hello'}).click();await expect(page.locator('.bubble.assistant')).toContainText('First chunk arrived');
  await page.getByRole('button',{name:'العربية'}).click();await expect(page.locator('html')).toHaveAttribute('dir','rtl');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.getByRole('button',{name:'المفاتيح والحساب'}).click();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  }finally{server.closeAllConnections();server.close()}
 });

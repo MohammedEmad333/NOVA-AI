@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import time
+import traceback
 from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import UUID, uuid4
@@ -32,6 +33,29 @@ cache = redis.Redis.from_url(
 )
 origin = os.environ.get("PUBLIC_ORIGIN", "https://nova-ai.edubridge.win")
 cookie = "__Host-nova"
+
+
+def _log_unexpected(req: Request, exc: Exception) -> None:
+    route = req.scope.get("route")
+    frames = traceback.extract_tb(exc.__traceback__)
+    logging.getLogger("uvicorn.error").error(
+        json.dumps(
+            {
+                "event": "request_exception",
+                "method": req.method,
+                "route": getattr(route, "path", "unmatched"),
+                "error_type": type(exc).__name__,
+                "frames": [
+                    {
+                        "file": frame.filename.rsplit("/", 1)[-1],
+                        "line": frame.lineno,
+                        "function": frame.name,
+                    }
+                    for frame in frames[-8:]
+                ],
+            }
+        )
+    )
 
 
 def now():
@@ -87,7 +111,8 @@ async def guard(req, call_next):
         req._body = bytes(body)
     try:
         resp = await call_next(req)
-    except Exception:
+    except Exception as exc:
+        _log_unexpected(req, exc)
         resp = JSONResponse({"detail": "service_unavailable"}, 503)
     route = req.scope.get("route")
     logging.getLogger("uvicorn.error").info(
@@ -118,6 +143,7 @@ def invalid(req, exc):
 
 @app.exception_handler(Exception)
 def unexpected(req, exc):
+    _log_unexpected(req, exc)
     return JSONResponse({"detail": "service_unavailable"}, 503)
 
 
@@ -322,7 +348,7 @@ def ready():
     try:
         with engine.connect() as db:
             if (
-                db.scalar(sql.text("select version_num from alembic_version")) != "0002"
+                db.scalar(sql.text("select version_num from alembic_version")) != "0003"
                 or not cache.ping()
             ):
                 raise RuntimeError()

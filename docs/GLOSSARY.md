@@ -12,6 +12,7 @@ Terms are listed alphabetically and should be used consistently in code, UI and 
 - **Inference:** Processing a prompt with a remote AI model and returning generated output.
 - **Model catalog:** Provider models discovered and verified for a particular user's credential.
 - **Provider:** External AI service such as Gemini, Groq, Cerebras, OpenRouter, NVIDIA, Cloudflare Workers AI or Hugging Face.
+- **Runtime database role:** Restricted PostgreSQL account used by the API and mail worker; it cannot claim administrator bootstrap privileges.
 - **SSE (Server-Sent Events):** HTTP streaming format for incremental assistant response events.
 - **Tenant isolation:** A user can access only their own account, conversations, usage and provider credentials.
 - **Turn:** One user prompt and its assistant response, including streaming and persistence lifecycle.

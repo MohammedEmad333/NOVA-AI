@@ -26,7 +26,9 @@ jobs:
       - run: pip install -r services/api/requirements.txt pytest ruff
       - run: ruff check services tests packages/shared-types
       - run: |
+          psql -h 127.0.0.1 -U postgres -d test_nova -v ON_ERROR_STOP=1 -c "CREATE ROLE nova_runtime LOGIN"
           alembic -c services/api/alembic.ini upgrade head
+          psql -h 127.0.0.1 -U postgres -d test_nova -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE item text; BEGIN FOREACH item IN ARRAY ARRAY['mail_queue','credential_models','turns','request_policy'] LOOP IF NOT has_table_privilege('nova_runtime', 'public.' || item, 'SELECT,INSERT,UPDATE,DELETE') THEN RAISE EXCEPTION 'runtime privileges missing on %', item; END IF; END LOOP; END \$\$;"
           alembic -c services/api/alembic.ini downgrade base
           alembic -c services/api/alembic.ini upgrade head
           export NOVA_MASTER_KEY="$(openssl rand -base64 32)" GATEWAY_TOKEN="$(openssl rand -hex 32)"
@@ -182,4 +184,4 @@ jobs:
           docker compose exec -T db pg_dump -Fc -U nova nova > "$RUNNER_TEMP/nova.dump"
           docker compose exec -T db createdb -U nova rehearsal
           docker compose exec -T db pg_restore --exit-on-error -U nova -d rehearsal < "$RUNNER_TEMP/nova.dump"
-          test "$(docker compose exec -T db psql -U nova -d rehearsal -Atc 'SELECT version_num FROM alembic_version')" = '0002'
+          test "$(docker compose exec -T db psql -U nova -d rehearsal -Atc 'SELECT version_num FROM alembic_version')" = '0003'
