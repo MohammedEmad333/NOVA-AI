@@ -1,8 +1,9 @@
-"""Conservative free-tier eligibility rules.
+"""Conservative allowlist for models that can be used without provider billing.
 
-A model is eligible only when its provider has an explicit free variant or the
-credential owner attests that the provider account is on its non-billed Free tier.
-Unknown pricing is never treated as free.
+OpenRouter is restricted to explicit :free variants. Groq and Gemini require
+the credential owner to attest that the key belongs to that provider's Free
+tier; their model IDs are maintained against published limits and pricing.
+Unknown models are excluded.
 """
 
 from dataclasses import dataclass
@@ -14,29 +15,24 @@ class FreeModel:
     source: str
 
 
-# Rechecked 2026-12-04 against the providers' published free-tier catalogs.
-# OpenRouter :free variants do not require a funded balance. Other $0 models
-# may still require credits, so they are deliberately excluded.
 FREE_PROVIDERS = {
     "openrouter": {
         "requires_confirmation": False,
-        "label": "Free variants only",
+        "label": "OpenRouter :free variants only",
         "source": "https://openrouter.ai/collections/free-models",
     },
     "groq": {
         "requires_confirmation": True,
         "label": "Groq Free tier account only",
-        "source": "https://console.groq.com/docs/billing-faqs",
+        "source": "https://console.groq.com/docs/rate-limits",
     },
     "gemini": {
         "requires_confirmation": True,
-        "label": "Gemini Free tier account only",
+        "label": "Gemini API Free tier account only",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
     },
 }
 
-# Chat-capable models listed in Groq's published Free-tier rate-limit table.
-# Other models remain hidden until the allowlist is reviewed and updated.
 GROQ_FREE_CHAT_MODELS = frozenset(
     {
         "openai/gpt-oss-120b",
@@ -46,22 +42,20 @@ GROQ_FREE_CHAT_MODELS = frozenset(
     }
 )
 
-# These models explicitly list free input and output on Google's pricing page.
-# Multimodal Live/TTS/image-only models are excluded from NOVA's text chat UI.
 GEMINI_FREE_CHAT_MODELS = frozenset(
     {
         "gemini-3.8-flash",
-        "gemini-3.1-flash-lite",
         "gemini-3.6-flash",
+        "gemini-3.1-flash-lite",
     }
 )
 
-# OpenRouter exposes other free-priced model types (embedding, reranking and
-# tool-call-only models). NOVA's current chat contract supports text chat only.
 OPENROUTER_NON_CHAT_FREE_MODELS = frozenset(
     {
         "scaledown/toolcall:free",
         "respan/span-01-lite:free",
+        "perplexity/pplx-decider-v1.3:free",
+        "perplexity/pplx-decider-flash-v1.3:free",
         "nvidia/nemotron-3.5-embed-1b:free",
         "nvidia/nemotron-3.5-embed-8b:free",
         "nvidia/nemotron-3.5-rerank-8b:free",
@@ -74,7 +68,7 @@ PROVIDER_PRIORITY = {
     "openrouter": 30,
 }
 
-MAX_FREE_ATTEMPTS = 4
+MAX_FREE_ATTEMPTS = 3
 
 
 def normalize_model(provider: str, remote_id: str) -> str:
@@ -87,21 +81,16 @@ def classify_free_model(
     provider: str, remote_id: str, free_tier_confirmed: bool
 ) -> FreeModel | None:
     model = normalize_model(provider, remote_id)
-
     if provider == "openrouter":
         if model.endswith(":free") and model not in OPENROUTER_NON_CHAT_FREE_MODELS:
             return FreeModel("no_billing_required", "openrouter-free-variant")
         return None
-
     if not free_tier_confirmed:
         return None
-
     if provider == "groq" and model in GROQ_FREE_CHAT_MODELS:
-        return FreeModel("free_tier_quota", "groq-free-tier-2026-12")
-
+        return FreeModel("free_tier_quota", "groq-free-tier")
     if provider == "gemini" and model in GEMINI_FREE_CHAT_MODELS:
-        return FreeModel("free_tier_quota", "gemini-free-tier-2026-12")
-
+        return FreeModel("free_tier_quota", "gemini-free-tier")
     return None
 
 
@@ -128,6 +117,4 @@ def free_provider_metadata(provider: str) -> dict:
 
 def credential_is_free_eligible(provider: str, confirmed: bool) -> bool:
     policy = FREE_PROVIDERS.get(provider)
-    if not policy:
-        return False
-    return not policy["requires_confirmation"] or confirmed
+    return bool(policy and (not policy["requires_confirmation"] or confirmed))
