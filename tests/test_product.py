@@ -167,6 +167,7 @@ def test_stream_wire_order_cancel_duplicate_and_history(client, monkeypatch):
     key, raw = add(client)
     chat = client.post("/api/conversations", json={"title": "wire test"}).json()["id"]
     model = str(uuid4())
+    remote_model = "openai/gpt-oss-20b"
     with engine.begin() as db:
         db.execute(
             s.providers.update().where(s.providers.c.id == "groq").values(enabled=True)
@@ -175,7 +176,7 @@ def test_stream_wire_order_cancel_duplicate_and_history(client, monkeypatch):
             s.models.insert().values(
                 id=model,
                 provider="groq",
-                remote_id=model,
+                remote_id=remote_model,
                 capabilities=["chat"],
                 pricing="unknown",
                 available=True,
@@ -199,7 +200,7 @@ def test_stream_wire_order_cancel_duplicate_and_history(client, monkeypatch):
             assert (
                 body["api_key"] == raw
                 and body["stream"]
-                and body["model"] == "groq/" + model
+                and body["model"] == "groq/" + remote_model
             )
             seen.append(True)
             self.send_response(200)
@@ -226,6 +227,7 @@ def test_stream_wire_order_cancel_duplicate_and_history(client, monkeypatch):
     )
     token = client.post("/api/mobile/sessions", json=data).json()["token"]
     args = {
+        "routing_mode": "manual",
         "credential_id": key,
         "model_id": model,
         "content": "hello",

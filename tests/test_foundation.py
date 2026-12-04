@@ -43,10 +43,18 @@ def tenant(client):
     return account(client)[0]
 
 
-def add(c, key=None):
+def add(c, key=None, provider="groq", free_tier_confirmed=None):
     raw = key or secrets.token_urlsafe(30)
+    if free_tier_confirmed is None:
+        free_tier_confirmed = provider in ("groq", "gemini")
     result = c.post(
-        "/api/credentials", json={"label": "Personal", "provider": "groq", "key": raw}
+        "/api/credentials",
+        json={
+            "label": "Personal",
+            "provider": provider,
+            "key": raw,
+            "free_tier_confirmed": free_tier_confirmed,
+        },
     )
     assert result.status_code == 201, result.text
     return result.json()["id"], raw
@@ -62,6 +70,20 @@ def test_session(client, tenant):
 def test_health(client):
     for path in ("live", "ready"):
         assert client.get("/api/health/" + path).is_success
+
+
+def test_free_provider_surface_and_attestation(client):
+    providers = client.get("/api/providers").json()
+    assert {item["id"] for item in providers} == {"gemini", "groq", "openrouter"}
+    assert all(item["free_supported"] for item in providers)
+    assert client.post(
+        "/api/credentials",
+        json={"label": "Paid", "provider": "nvidia", "key": "synthetic"},
+    ).status_code == 422
+    assert client.post(
+        "/api/credentials",
+        json={"label": "Unconfirmed", "provider": "groq", "key": "synthetic"},
+    ).status_code == 422
 
 
 def test_tenants(client, tenant):
@@ -128,6 +150,7 @@ def test_inference(client, tenant, monkeypatch):
     ident, raw = add(client)
     chat = client.post("/api/conversations", json={"title": "Chat"}).json()["id"]
     model = str(uuid4())
+    remote_model = "openai/gpt-oss-120b"
     with engine.begin() as db:
         db.execute(
             s.providers.update().where(s.providers.c.id == "groq").values(enabled=True)
@@ -136,7 +159,7 @@ def test_inference(client, tenant, monkeypatch):
             s.models.insert().values(
                 id=model,
                 provider="groq",
-                remote_id=model,
+                remote_id=remote_model,
                 capabilities=["chat"],
                 pricing="unknown",
                 available=True,
@@ -149,12 +172,12 @@ def test_inference(client, tenant, monkeypatch):
     def mock(self, method, url, **kwargs):
         if "discovery" in url:
             assert kwargs["json"]["key"] == raw
-            payload = {"data": [{"id": model}]}
+            payload = {"data": [{"id": remote_model}]}
         else:
             assert kwargs["json"]["api_key"] == raw
             assert (
                 kwargs["json"]["disable_fallbacks"]
-                and kwargs["json"]["model"] == "groq/" + model
+                and kwargs["json"]["model"] == "groq/" + remote_model
             )
             if kwargs["json"].get("max_tokens") == 32:
                 verification_max_tokens.append(kwargs["json"]["max_tokens"])
@@ -187,7 +210,12 @@ def test_inference(client, tenant, monkeypatch):
         ),
     )
     path = "/api/conversations/" + chat + "/messages"
-    args = {"credential_id": ident, "model_id": model, "content": "hi"}
+    args = {
+        "routing_mode": "manual",
+        "credential_id": ident,
+        "model_id": model,
+        "content": "hi",
+    }
     assert (
         client.post(path, json=args | {"credential_id": "missing"}).status_code == 404
         and calls == []
@@ -197,7 +225,7 @@ def test_inference(client, tenant, monkeypatch):
     }
     assert client.post(path, json=args).status_code == 409
     assert client.post(
-        "/api/credentials/" + ident + "/verify-model", json={"model": model}
+        "/api/credentials/" + ident + "/verify-model", json={"model": remote_model}
     ).is_success
     assert verification_max_tokens == [32]
     assert client.get("/api/models").json()[0]["id"] == model
