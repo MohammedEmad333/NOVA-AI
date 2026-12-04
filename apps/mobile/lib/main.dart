@@ -266,8 +266,8 @@ class _Home extends State<Home> {
               ),
               button(
                 t(
-                  'Verify model · one-token request',
-                  'تحقق من النموذج · طلب برمز واحد',
+                  'Verify model · short request (up to 32 tokens)',
+                  'تحقق من النموذج · طلب قصير (حتى 32 رمزًا)',
                 ),
                 () async {
                   await api.call('credentials/$tested/verify-model', 'POST', {
