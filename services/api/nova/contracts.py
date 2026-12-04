@@ -8,10 +8,14 @@ class Identifier(BaseModel):
 class Credential(Identifier):
     provider: str
     label: str
+    free_tier_confirmed: bool
 
 
 class Provider(Identifier):
     enabled: bool
+    free_supported: bool
+    free_tier_confirmation_required: bool
+    free_policy: str
 
 
 class Model(Identifier):
@@ -41,6 +45,8 @@ class Message(Identifier):
     role: str
     content: str
     created: int
+    provider: str | None = None
+    model: str | None = None
 
 
 class Usage(Identifier):

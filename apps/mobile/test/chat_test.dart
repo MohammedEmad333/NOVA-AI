@@ -12,11 +12,11 @@ class FakeApi extends Api {
   ]) async {
     if (path.startsWith('models?'))
       return [
-        {'id': 'm', 'remote_id': 'chat-demo', 'pricing': 'unknown'},
+        {'id': 'm', 'remote_id': 'nvidia/nemotron-3.5-lightning:free', 'pricing': 'free'},
       ];
     if (path.contains('/messages'))
       return [
-        {'role': 'assistant', 'content': 'Saved **reply**', 'outcome': 'ok'},
+        {'role': 'assistant', 'content': 'Saved **reply**', 'outcome': 'ok', 'provider': 'openrouter', 'model': 'nvidia/nemotron-3.5-lightning:free'},
       ];
     return [
       {'id': 'chat', 'title': 'Yesterday'},
@@ -33,18 +33,24 @@ void main() {
         home: ChatPage(
           api: FakeApi(),
           keys: const [
-            {'id': 'k', 'provider': 'groq', 'label': 'Personal'},
+            {'id': 'k', 'provider': 'openrouter', 'label': 'Personal'},
           ],
           ar: false,
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('chat-demo · unknown'), findsOneWidget);
+    expect(find.text('Automatic free failover'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButton<bool>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose a free model').last);
+    await tester.pumpAndSettle();
+    expect(find.text('nvidia/nemotron-3.5-lightning:free · free'), findsOneWidget);
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Yesterday'));
     await tester.pumpAndSettle();
     expect(find.text('NOVA'), findsOneWidget);
+    expect(find.text('openrouter · nvidia/nemotron-3.5-lightning:free'), findsOneWidget);
   });
 }

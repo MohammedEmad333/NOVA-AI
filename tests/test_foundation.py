@@ -11,6 +11,7 @@ from nova import gateway
 from nova import schema_v1 as s
 from nova.main import app, engine
 from nova.security import digest, unseal
+from sqlalchemy.dialects.postgresql import insert
 
 
 def account(c):
@@ -43,10 +44,18 @@ def tenant(client):
     return account(client)[0]
 
 
-def add(c, key=None):
+def add(c, key=None, provider="groq", free_tier_confirmed=None):
     raw = key or secrets.token_urlsafe(30)
+    if free_tier_confirmed is None:
+        free_tier_confirmed = provider in ("groq", "gemini")
     result = c.post(
-        "/api/credentials", json={"label": "Personal", "provider": "groq", "key": raw}
+        "/api/credentials",
+        json={
+            "label": "Personal",
+            "provider": provider,
+            "key": raw,
+            "free_tier_confirmed": free_tier_confirmed,
+        },
     )
     assert result.status_code == 201, result.text
     return result.json()["id"], raw
@@ -62,6 +71,22 @@ def test_session(client, tenant):
 def test_health(client):
     for path in ("live", "ready"):
         assert client.get("/api/health/" + path).is_success
+
+
+def test_free_provider_surface_and_attestation(client, tenant):
+    response = client.get("/api/providers")
+    assert response.status_code == 200, response.text
+    providers = response.json()
+    assert {item["id"] for item in providers} == {"gemini", "groq", "openrouter"}
+    assert all(item["free_supported"] for item in providers)
+    assert client.post(
+        "/api/credentials",
+        json={"label": "Paid", "provider": "nvidia", "key": "synthetic"},
+    ).status_code == 422
+    assert client.post(
+        "/api/credentials",
+        json={"label": "Unconfirmed", "provider": "groq", "key": "synthetic"},
+    ).status_code == 422
 
 
 def test_tenants(client, tenant):
@@ -125,36 +150,41 @@ def test_csrf_and_files(client):
 def test_inference(client, tenant, monkeypatch):
     from httpx import Request, Response
 
-    ident, raw = add(client)
+    ident, raw = add(client, provider="openrouter")
     chat = client.post("/api/conversations", json={"title": "Chat"}).json()["id"]
     model = str(uuid4())
+    remote_model = "nvidia/nemotron-3-ultra-550b-a55b:free"
     with engine.begin() as db:
         db.execute(
-            s.providers.update().where(s.providers.c.id == "groq").values(enabled=True)
+            s.providers.update().where(s.providers.c.id == "openrouter").values(enabled=True)
         )
         db.execute(
-            s.models.insert().values(
+            insert(s.models).values(
                 id=model,
-                provider="groq",
-                remote_id=model,
+                provider="openrouter",
+                remote_id=remote_model,
                 capabilities=["chat"],
-                pricing="unknown",
+                pricing="free",
                 available=True,
-            )
+            ).on_conflict_do_nothing()
         )
+        model = db.scalar(sql.select(s.models.c.id).where(s.models.c.provider == "openrouter", s.models.c.remote_id == remote_model))
     calls = []
+    verification_max_tokens = []
     code = 200
 
     def mock(self, method, url, **kwargs):
         if "discovery" in url:
             assert kwargs["json"]["key"] == raw
-            payload = {"data": [{"id": model}]}
+            payload = {"data": [{"id": remote_model}]}
         else:
             assert kwargs["json"]["api_key"] == raw
             assert (
                 kwargs["json"]["disable_fallbacks"]
-                and kwargs["json"]["model"] == "groq/" + model
+                and kwargs["json"]["model"] == "openrouter/" + remote_model
             )
+            if kwargs["json"].get("max_tokens") == 32:
+                verification_max_tokens.append(kwargs["json"]["max_tokens"])
             payload = {
                 "choices": [{"message": {"content": "hello"}}],
                 "usage": {"prompt_tokens": 3, "completion_tokens": 2},
@@ -184,18 +214,24 @@ def test_inference(client, tenant, monkeypatch):
         ),
     )
     path = "/api/conversations/" + chat + "/messages"
-    args = {"credential_id": ident, "model_id": model, "content": "hi"}
+    args = {
+        "routing_mode": "manual",
+        "credential_id": ident,
+        "model_id": model,
+        "content": "hi",
+    }
     assert (
         client.post(path, json=args | {"credential_id": "missing"}).status_code == 404
         and calls == []
     )
     assert client.post("/api/credentials/" + ident + "/test").json() == {
-        "models": [model]
+        "models": [remote_model]
     }
     assert client.post(path, json=args).status_code == 409
     assert client.post(
-        "/api/credentials/" + ident + "/verify-model", json={"model": model}
+        "/api/credentials/" + ident + "/verify-model", json={"model": remote_model}
     ).is_success
+    assert verification_max_tokens == [32]
     assert client.get("/api/models").json()[0]["id"] == model
     assert client.post(path, json=args).json()["content"] == "hello"
     assert [r["role"] for r in client.get(path).json()] == ["user", "assistant"]
@@ -207,7 +243,7 @@ def test_inference(client, tenant, monkeypatch):
     assert len(usage) == 4
     ok = next(r for r in usage if r["status"] == "ok")
     assert (ok["input_tokens"], ok["output_tokens"]) == (3, 2)
-    assert all(r["owner"] == tenant and r["provider"] == "groq" for r in usage)
+    assert all(r["owner"] == tenant and r["provider"] == "openrouter" for r in usage)
     assert client.delete("/api/conversations/" + chat).status_code == 204
     with engine.connect() as db:
         assert not db.scalar(

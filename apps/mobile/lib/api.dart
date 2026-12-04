@@ -47,6 +47,7 @@ class Api {
 
 class ChatStream {
   HttpClient? _client;
+  int fallbackAttempts = 0;
   bool stopped = false;
   void stop() {
     stopped = true;
@@ -77,12 +78,15 @@ class ChatStream {
           in res
               .transform(utf8.decoder)
               .transform(const LineSplitter())
-              .timeout(const Duration(seconds: 35))) {
+              .timeout(const Duration(seconds: 300))) {
         if (line.startsWith('event: ')) event = line.substring(7);
         if (!line.startsWith('data: ')) continue;
         final frame = jsonDecode(line.substring(6));
         if (event == 'delta') yield frame['text'] as String;
-        if (event == 'done') done = true;
+        if (event == 'done') {
+          done = true;
+          fallbackAttempts = frame['fallback_attempts'] as int? ?? 0;
+        }
         if (event == 'error') throw const HttpException('Provider unavailable');
       }
       if (!done) throw const HttpException('Incomplete stream');

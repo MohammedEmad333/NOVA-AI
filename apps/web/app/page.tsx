@@ -3,36 +3,34 @@ import { useEffect, useState } from "react";
 import { api } from "../../../packages/api-client";
 import Thread from "./thread";
 import Recovery from "./recovery";
-type Key = { id: string; label: string; provider: string };
+type Key = { id: string; label: string; provider: string; free_tier_confirmed: boolean };
+type Provider = { id: string; free_tier_confirmation_required: boolean; free_policy: string };
 
 const PROVIDER_KEY_URLS: Record<string, string> = {
   gemini: "https://aistudio.google.com/app/apikey",
   groq: "https://console.groq.com/keys",
-  cerebras: "https://cloud.cerebras.ai/",
   openrouter: "https://openrouter.ai/settings/keys",
-  nvidia: "https://build.nvidia.com/settings/keys",
-  cloudflare: "https://dash.cloudflare.com/profile/api-tokens",
-  huggingface: "https://huggingface.co/settings/tokens",
 };
 export default function Home() {
   const [ar, setAr] = useState(false),
     [keys, setKeys] = useState<Key[] | null>(null),
-    [providers, setProviders] = useState<string[]>([]),
+    [providers, setProviders] = useState<Provider[]>([]),
     [status, setStatus] = useState(""),
     [busy, setBusy] = useState(false),
     [signup, setSignup] = useState(false),
     [edit, setEdit] = useState<Key | null>(null),
-    [selectedProvider, setSelectedProvider] = useState("gemini");
+    [selectedProvider, setSelectedProvider] = useState("openrouter"),
+    [freeTierConfirmed, setFreeTierConfirmed] = useState(false);
   const t = (en: string, arabic: string) => (ar ? arabic : en);
   const activeProvider = edit?.provider ?? selectedProvider;
   const [chat,setChat]=useState(true),[dark,setDark]=useState(false),[probe,setProbe]=useState<{id:string;models:string[]}|null>(null);
   async function refresh() {
     const [k, p] = await Promise.all([
       api<Key[]>("credentials"),
-      api<{ id: string }[]>("providers"),
+      api<Provider[]>("providers"),
     ]);
     const availableProviders = p.map((v) => v.id);
-    setProviders(availableProviders);
+    setProviders(p);
     setSelectedProvider((current) =>
       availableProviders.includes(current)
         ? current
@@ -138,8 +136,8 @@ export default function Home() {
           <h1>{t("Provider credentials", "مفاتيح المزوّدين")}</h1>
           <p>
             {t(
-              "Each request uses the provider key you select.",
-              "يستخدم كل طلب مفتاح المزوّد الذي تختاره.",
+              "Chat uses your own verified provider credentials.",
+              "تستخدم المحادثة مفاتيح المزوّدين التي تحققتَ منها.",
             )}
           </p>
           <ul>
@@ -168,6 +166,7 @@ export default function Home() {
                 <button
                   onClick={() => {
                     setSelectedProvider(k.provider);
+                    setFreeTierConfirmed(k.free_tier_confirmed);
                     setEdit(k);
                   }}
                 >
@@ -193,7 +192,7 @@ export default function Home() {
           </ul>
           {probe&&<form onSubmit={e=>{e.preventDefault();const model=new FormData(e.currentTarget).get("model");void run(async()=>{await api("credentials/"+probe.id+"/verify-model","POST",{model});setStatus(t("Model verified for this key","تم التحقق من النموذج لهذا المفتاح"));setProbe(null)})}}>
             <label>{t("Discovered models","النماذج المكتشفة")}<select name="model">{probe.models.map(m=><option key={m}>{m}</option>)}</select></label>
-            <button disabled={busy||!probe.models.length}>{t("Verify model · sends a one-token request","تحقق من النموذج · يرسل طلبًا برمز واحد")}</button></form>}
+            <button disabled={busy||!probe.models.length}>{t("Verify model · sends a short request (up to 32 tokens)","تحقق من النموذج · يرسل طلبًا قصيرًا (حتى 32 رمزًا)")}</button></form>}
           <form
             key={edit?.id ?? "new"}
             onSubmit={(e) => {
@@ -201,7 +200,11 @@ export default function Home() {
               const form = e.currentTarget,
                 f = new FormData(form);
               void run(async () => {
-                const data = { label: f.get("label"), key: f.get("key") };
+                const data = {
+                  label: f.get("label"),
+                  key: f.get("key"),
+                  free_tier_confirmed: f.get("free_tier_confirmed") === "on",
+                };
                 await api(
                   edit ? "credentials/" + edit.id : "credentials",
                   edit ? "PUT" : "POST",
@@ -209,6 +212,7 @@ export default function Home() {
                 );
                 form.reset();
                 setEdit(null);
+                setFreeTierConfirmed(false);
                 await refresh();
               });
             }}
@@ -221,10 +225,13 @@ export default function Home() {
                   name="provider"
                   disabled={!!edit}
                   value={activeProvider}
-                  onChange={(event) => setSelectedProvider(event.target.value)}
+                  onChange={(event) => {
+                    setSelectedProvider(event.target.value);
+                    setFreeTierConfirmed(false);
+                  }}
                 >
                   {providers.map((p) => (
-                    <option key={p}>{p}</option>
+                    <option key={p.id} value={p.id}>{p.id}</option>
                   ))}
                 </select>
               </label>
@@ -240,11 +247,26 @@ export default function Home() {
                 </a>
               )}
             </div>
-            {activeProvider === "cloudflare" && (
+            {(activeProvider === "groq" || activeProvider === "gemini") && (
+              <label className="provider-help">
+                <input
+                  type="checkbox"
+                  name="free_tier_confirmed"
+                  checked={freeTierConfirmed}
+                  onChange={(event) => setFreeTierConfirmed(event.target.checked)}
+                  required={!edit}
+                />
+                {t(
+                  "I confirm this API key belongs to my provider's Free tier. Chat is unavailable until NOVA can verify billing.",
+                  "أؤكد أن مفتاح API هذا تابع للخطة المجانية لدى المزوّد.",
+                )}
+              </label>
+            )}
+            {activeProvider === "openrouter" && (
               <small className="provider-help">
                 {t(
-                  "Create a Workers AI token and copy your Account ID. Enter both as account_id:token.",
-                  "أنشئ رمز Workers AI وانسخ Account ID. أدخلهما معًا بالصيغة account_id:token.",
+                  "Only models explicitly marked :free are eligible.",
+                  "تُقبل فقط النماذج المصنّفة صراحةً :free.",
                 )}
               </small>
             )}

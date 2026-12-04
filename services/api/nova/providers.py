@@ -2,6 +2,9 @@
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+from .free_models import OPENROUTER_FREE_CHAT_MODELS
 
 MODEL = re.compile(r"[@a-zA-Z0-9][@a-zA-Z0-9_./:-]{0,179}")
 
@@ -42,6 +45,24 @@ def endpoints(provider, secret):
     return base + "/models", base, secret
 
 
+def openrouter_free_chat(item):
+    if item.get("id") not in OPENROUTER_FREE_CHAT_MODELS:
+        return False
+    architecture = item.get("architecture")
+    prices = item.get("pricing")
+    if not isinstance(architecture, dict) or not isinstance(prices, dict):
+        return False
+    if (
+        "text" not in (architecture.get("output_modalities") or [])
+        or not {"prompt", "completion"} <= prices.keys()
+    ):
+        return False
+    try:
+        return all(Decimal(str(value)).is_zero() for value in prices.values())
+    except InvalidOperation:
+        return False
+
+
 def model_names(provider, payload):
     data = payload["result" if provider == "cloudflare" else "data"]
     field = "name" if provider == "cloudflare" else "id"
@@ -52,6 +73,7 @@ def model_names(provider, payload):
             if isinstance(m, dict)
             and isinstance(m.get(field), str)
             and MODEL.fullmatch(m[field])
+            and (provider != "openrouter" or openrouter_free_chat(m))
             and ".." not in m[field]
         }
     )

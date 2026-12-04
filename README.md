@@ -1,6 +1,6 @@
 # NOVA AI
 
-NOVA AI is a Web and Android foundation for user-funded AI inference. Each completion requires a signed-in user, their own stored provider credential, and an available model registered for that provider. All seven provider entries start disabled. Seven provider adapters support discovery and chat. Live provider acceptance is pending. See [product behavior and release gates](docs/architecture/product.md).
+NOVA AI provides Web and Android chat with the signed-in user's own provider credentials. Automatic routing retries eligible free models on quota exhaustion, with up to three provider attempts per turn. Users can also select a single free model manually. The catalog includes OpenRouter, Groq and Gemini. Currently only reviewed OpenRouter free variants can serve inference. All providers start disabled. See [model eligibility and billing limitations](docs/adr/0003-free-only-model-routing.md) and [product behavior and release gates](docs/architecture/product.md).
 
 | Component | Entry point |
 | --- | --- |
@@ -28,7 +28,7 @@ ruff check services tests packages/shared-types
 (cd apps/mobile && flutter pub get --enforce-lockfile && flutter analyze && flutter test)
 ```
 
-Run the proxy forwarding test in a separate Python environment with the gateway dependency from its Dockerfile installed. From repository root run `python tests/proxy_forwarding.py`. The test starts a loopback proxy and mock upstream. Web sessions require HTTPS. The web client uses same-origin /api routing. Android accepts an HTTPS API origin through `--dart-define=NOVA_ORIGIN=https://your-test-host`.
+Run the proxy forwarding test in a separate Python environment with the gateway dependencies from `services/ai-router/requirements.txt` installed. From repository root run `python tests/proxy_forwarding.py`. The test starts a loopback proxy and mock upstream. Web sessions require HTTPS. The web client uses same-origin /api routing. Android accepts an HTTPS API origin through `--dart-define=NOVA_ORIGIN=https://your-test-host`.
 
 ## Review and operation
 

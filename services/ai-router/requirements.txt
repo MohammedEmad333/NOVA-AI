@@ -1,0 +1,3 @@
+litellm[proxy]==1.111.1
+# FastAPI telemetry requires the pre-1.46 positional get_logger signature.
+opentelemetry-api==1.45.2

@@ -92,6 +92,10 @@
       },
       "Credential": {
         "properties": {
+          "free_tier_confirmed": {
+            "title": "Free Tier Confirmed",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -108,7 +112,8 @@
         "required": [
           "id",
           "provider",
-          "label"
+          "label",
+          "free_tier_confirmed"
         ],
         "title": "Credential",
         "type": "object"
@@ -142,13 +147,31 @@
       "Key": {
         "additionalProperties": false,
         "properties": {
+          "free_tier_confirmed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Tier Confirmed"
+          },
           "key": {
-            "format": "password",
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Key",
-            "type": "string",
-            "writeOnly": true
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
           },
           "label": {
             "maxLength": 80,
@@ -158,8 +181,7 @@
           }
         },
         "required": [
-          "label",
-          "key"
+          "label"
         ],
         "title": "Key",
         "type": "object"
@@ -229,9 +251,31 @@
             "title": "Id",
             "type": "string"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "outcome": {
             "title": "Outcome",
             "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "role": {
             "title": "Role",
@@ -388,6 +432,11 @@
       "NewKey": {
         "additionalProperties": false,
         "properties": {
+          "free_tier_confirmed": {
+            "default": false,
+            "title": "Free Tier Confirmed",
+            "type": "boolean"
+          },
           "key": {
             "format": "password",
             "maxLength": 4096,
@@ -456,9 +505,16 @@
             "type": "string"
           },
           "credential_id": {
-            "maxLength": 64,
-            "title": "Credential Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
           },
           "model_id": {
             "anyOf": [
@@ -483,10 +539,18 @@
               }
             ],
             "title": "Request Id"
+          },
+          "routing_mode": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "title": "Routing Mode",
+            "type": "string"
           }
         },
         "required": [
-          "credential_id",
           "content"
         ],
         "title": "Prompt",
@@ -498,6 +562,18 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "free_policy": {
+            "title": "Free Policy",
+            "type": "string"
+          },
+          "free_supported": {
+            "title": "Free Supported",
+            "type": "boolean"
+          },
+          "free_tier_confirmation_required": {
+            "title": "Free Tier Confirmation Required",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -505,7 +581,10 @@
         },
         "required": [
           "id",
-          "enabled"
+          "enabled",
+          "free_supported",
+          "free_tier_confirmation_required",
+          "free_policy"
         ],
         "title": "Provider",
         "type": "object"

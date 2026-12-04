@@ -19,6 +19,7 @@ from nova.main import app, engine
 from nova.operator import bootstrap
 from nova.providers import REGISTRY
 from nova.security import digest
+from sqlalchemy.dialects.postgresql import insert
 from test_foundation import account, add
 
 
@@ -119,6 +120,10 @@ def test_provider_catalog_and_payload(provider, monkeypatch):
                 if provider == "cloudflare"
                 else {"data": [{"id": "sample"}]}
             )
+            if provider == "openrouter":
+                body = {"data": [{"id": "nvidia/nemotron-3.5-lightning:free",
+                                  "architecture": {"output_modalities": ["text"]},
+                                  "pricing": {"prompt": "0", "completion": "0"}}]}
             return httpx.Response(200, request=httpx.Request("GET", url), json=body)
 
     monkeypatch.setattr(discovery.httpx, "AsyncClient", Relay)
@@ -164,23 +169,25 @@ def real_api():
 
 def test_stream_wire_order_cancel_duplicate_and_history(client, monkeypatch):
     who, data = account(client)
-    key, raw = add(client)
+    key, raw = add(client, provider="openrouter")
     chat = client.post("/api/conversations", json={"title": "wire test"}).json()["id"]
     model = str(uuid4())
+    remote_model = "nvidia/nemotron-3.5-lightning:free"
     with engine.begin() as db:
         db.execute(
-            s.providers.update().where(s.providers.c.id == "groq").values(enabled=True)
+            s.providers.update().where(s.providers.c.id == "openrouter").values(enabled=True)
         )
         db.execute(
-            s.models.insert().values(
+            insert(s.models).values(
                 id=model,
-                provider="groq",
-                remote_id=model,
+                provider="openrouter",
+                remote_id=remote_model,
                 capabilities=["chat"],
-                pricing="unknown",
+                pricing="free",
                 available=True,
-            )
+            ).on_conflict_do_nothing()
         )
+        model = db.scalar(sa.select(s.models.c.id).where(s.models.c.provider == "openrouter", s.models.c.remote_id == remote_model))
         db.execute(
             sa.text(
                 "INSERT INTO credential_models(credential,model,verified) VALUES(:k,:m,:t)"
@@ -199,7 +206,7 @@ def test_stream_wire_order_cancel_duplicate_and_history(client, monkeypatch):
             assert (
                 body["api_key"] == raw
                 and body["stream"]
-                and body["model"] == "groq/" + model
+                and body["model"] == "openrouter/" + remote_model
             )
             seen.append(True)
             self.send_response(200)
@@ -226,6 +233,7 @@ def test_stream_wire_order_cancel_duplicate_and_history(client, monkeypatch):
     )
     token = client.post("/api/mobile/sessions", json=data).json()["token"]
     args = {
+        "routing_mode": "manual",
         "credential_id": key,
         "model_id": model,
         "content": "hello",
@@ -316,7 +324,7 @@ def test_atomic_master_key_rotation(client):
 
 @pytest.mark.parametrize("provider", REGISTRY)
 @pytest.mark.parametrize(
-    "status,expected", [(401, 422), (429, 429), (503, 502), (408, 504)]
+    "status,expected", [(400, 502), (401, 422), (402, 429), (429, 429), (503, 502), (408, 504)]
 )
 def test_provider_failure_matrix(provider, status, expected, monkeypatch):
     raw = ("a" * 32 + ":" if provider == "cloudflare" else "") + secrets.token_urlsafe(

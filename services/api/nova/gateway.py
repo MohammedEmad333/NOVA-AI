@@ -20,6 +20,11 @@ class Adapter(Protocol):
     ) -> tuple[str, int | None, int | None]: ...
 
 
+def quota_headers(headers):
+    retry_after = headers.get("retry-after")
+    return {"Retry-After": retry_after} if retry_after else None
+
+
 def request(method, url, **kw):
     try:
         with httpx.Client(
@@ -29,7 +34,11 @@ def request(method, url, **kw):
         if response.status_code in (401, 403):
             raise HTTPException(422, "credential_rejected")
         if response.status_code in (402, 429):
-            raise HTTPException(429, "provider_quota_or_rate_limit")
+            raise HTTPException(
+                429,
+                "provider_quota_or_rate_limit",
+                headers=quota_headers(response.headers),
+            )
         response.raise_for_status()
         return response.json()
     except httpx.TimeoutException:
@@ -73,7 +82,11 @@ class CompatibleAdapter:
                     if res.status_code in (401, 403):
                         raise HTTPException(422, "credential_rejected")
                     if res.status_code in (402, 429):
-                        raise HTTPException(429, "provider_quota_or_rate_limit")
+                        raise HTTPException(
+                            429,
+                            "provider_quota_or_rate_limit",
+                            headers=quota_headers(res.headers),
+                        )
                     res.raise_for_status()
                     async for line in res.aiter_lines():
                         if not line.startswith("data:"):
@@ -83,6 +96,13 @@ class CompatibleAdapter:
                             return
                         data = json.loads(chunk)
                         if "error" in data:
+                            error = data["error"]
+                            code = error.get("code") if isinstance(error, dict) else None
+                            if code in (402, 429, "402", "429"):
+                                raise HTTPException(429, "provider_quota_or_rate_limit",
+                                                    headers=quota_headers(res.headers))
+                            if code in (401, 403, "401", "403"):
+                                raise HTTPException(422, "credential_rejected")
                             raise ValueError("upstream error")
                         choices = data.get("choices") or []
                         piece = (

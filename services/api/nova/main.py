@@ -6,6 +6,7 @@ import secrets
 import time
 import traceback
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -20,8 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from . import contracts as dto
+from . import free_models, turns
 from . import schema_v1 as s
-from . import turns
 from .gateway import adapters
 from .security import cipher, digest, dummy, hasher, seal, unseal
 
@@ -174,18 +175,21 @@ class Login(Input):
 
 class Key(Input):
     label: str = Field(min_length=1, max_length=80)
-    key: SecretStr = Field(min_length=1, max_length=4096)
+    key: SecretStr | None = Field(default=None, min_length=1, max_length=4096)
+    free_tier_confirmed: bool | None = None
 
     @field_validator("key")
     @classmethod
     def valid_key(cls, value):
-        if not re.fullmatch(r"[!-~]+", value.get_secret_value()):
+        if value is not None and not re.fullmatch(r"[!-~]+", value.get_secret_value()):
             raise ValueError("invalid credential")
         return value
 
 
 class NewKey(Key):
+    key: SecretStr = Field(min_length=1, max_length=4096)
     provider: str = Field(max_length=32)
+    free_tier_confirmed: bool = False
 
 
 class Chat(Input):
@@ -194,7 +198,8 @@ class Chat(Input):
 
 class Prompt(Input):
     request_id: UUID | None = None
-    credential_id: str = Field(max_length=64)
+    routing_mode: Literal["auto", "manual"] = "auto"
+    credential_id: str | None = Field(default=None, max_length=64)
     model_id: str | None = Field(default=None, max_length=128)
     content: str = Field(min_length=1, max_length=12000)
 
@@ -348,7 +353,7 @@ def ready():
     try:
         with engine.connect() as db:
             if (
-                db.scalar(sql.text("select version_num from alembic_version")) != "0003"
+                db.scalar(sql.text("select version_num from alembic_version")) != "0005"
                 or not cache.ping()
             ):
                 raise RuntimeError()
@@ -366,8 +371,23 @@ def owned(db, table, user, ident):
     return row
 
 
+def credential_owned(db, user, ident):
+    row = db.execute(
+        sql.text("SELECT * FROM credentials WHERE owner=:owner AND id=:id"),
+        {"owner": user, "id": ident},
+    ).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "resource_missing")
+    return SimpleNamespace(**dict(row))
+
+
 def public_key(row):
-    return {"id": row.id, "label": row.label, "provider": row.provider}
+    return {
+        "id": row.id,
+        "label": row.label,
+        "provider": row.provider,
+        "free_tier_confirmed": row.free_tier_confirmed,
+    }
 
 
 @app.get("/api/credentials", response_model=list[dto.Credential])
@@ -377,9 +397,15 @@ def list_keys(user=Depends(current)):
             public_key(r)
             for r in db.execute(
                 sql.select(
-                    s.credentials.c.id, s.credentials.c.label, s.credentials.c.provider
+                    s.credentials.c.id,
+                    s.credentials.c.label,
+                    s.credentials.c.provider,
+                    sql.literal_column("free_tier_confirmed").label("free_tier_confirmed"),
                 )
-                .where(s.credentials.c.owner == user.id)
+                .where(
+                    s.credentials.c.owner == user.id,
+                    s.credentials.c.provider.in_(tuple(free_models.FREE_PROVIDERS)),
+                )
                 .order_by(s.credentials.c.label, s.credentials.c.id)
             )
         ]
@@ -387,39 +413,74 @@ def list_keys(user=Depends(current)):
 
 @app.post("/api/credentials", status_code=201, response_model=dto.Credential)
 def add_key(body: NewKey, user=Depends(current)):
-    if body.provider not in s.PROVIDERS:
-        raise HTTPException(422, "unknown_provider")
+    if body.provider not in free_models.FREE_PROVIDERS:
+        raise HTTPException(422, "free_provider_unsupported")
+    if not free_models.credential_is_free_eligible(
+        body.provider, body.free_tier_confirmed
+    ):
+        raise HTTPException(422, "free_tier_confirmation_required")
     ident = uid()
     with engine.begin() as db:
         db.execute(
-            s.credentials.insert().values(
-                id=ident,
-                owner=user.id,
-                label=body.label,
-                provider=body.provider,
-                sealed=seal(body.key.get_secret_value(), user.id, body.provider, ident),
-            )
+            sql.text(
+                """INSERT INTO credentials(
+                    id,owner,label,provider,sealed,free_tier_confirmed
+                ) VALUES(:id,:owner,:label,:provider,:sealed,:confirmed)"""
+            ),
+            {
+                "id": ident,
+                "owner": user.id,
+                "label": body.label,
+                "provider": body.provider,
+                "sealed": seal(body.key.get_secret_value(), user.id, body.provider, ident),
+                "confirmed": body.free_tier_confirmed,
+            },
         )
         audit(db, user.id, "credential.created")
-    return {"id": ident, "label": body.label, "provider": body.provider}
+    return {
+        "id": ident,
+        "label": body.label,
+        "provider": body.provider,
+        "free_tier_confirmed": body.free_tier_confirmed,
+    }
 
 
 @app.put("/api/credentials/{ident}", response_model=dto.Identifier)
 def replace_key(ident: str, body: Key, user=Depends(current)):
     with engine.begin() as db:
-        row = owned(db, s.credentials, user.id, ident)
-        db.execute(
-            s.credentials.update()
-            .where(s.credentials.c.owner == user.id, s.credentials.c.id == ident)
-            .values(
-                label=body.label,
-                sealed=seal(body.key.get_secret_value(), user.id, row.provider, ident),
+        row = credential_owned(db, user.id, ident)
+        next_confirmed = (
+            row.free_tier_confirmed
+            if body.free_tier_confirmed is None
+            else body.free_tier_confirmed
+        )
+        values = {
+            "label": body.label,
+            "free_tier_confirmed": next_confirmed,
+        }
+        if body.key is not None:
+            values["sealed"] = seal(
+                body.key.get_secret_value(), user.id, row.provider, ident
             )
-        )
         db.execute(
-            sql.text("DELETE FROM credential_models WHERE credential=:id"),
-            {"id": ident},
+            sql.text(
+                """UPDATE credentials
+                SET label=:label,sealed=:sealed,free_tier_confirmed=:confirmed
+                WHERE id=:id AND owner=:owner"""
+            ),
+            {
+                "label": body.label,
+                "sealed": values.get("sealed", row.sealed),
+                "confirmed": next_confirmed,
+                "id": ident,
+                "owner": user.id,
+            },
         )
+        if body.key is not None or next_confirmed != row.free_tier_confirmed:
+            db.execute(
+                sql.text("DELETE FROM credential_models WHERE credential=:id"),
+                {"id": ident},
+            )
         audit(db, user.id, "credential.updated")
     return {"id": ident}
 
@@ -462,9 +523,20 @@ def adapter(db, row):
 def test_key(ident: str, user=Depends(current)):
     limit("probe", user.id, 10)
     with engine.connect() as db:
-        row = owned(db, s.credentials, user.id, ident)
+        row = credential_owned(db, user.id, ident)
+        if row.provider not in free_models.FREE_PROVIDERS:
+            raise HTTPException(409, "free_provider_unsupported")
+        if not free_models.credential_is_free_eligible(
+            row.provider, row.free_tier_confirmed
+        ):
+            raise HTTPException(409, "free_tier_confirmation_required")
         impl = adapter(db, row)
-    return {"models": impl.catalog(unseal(row))}
+    catalog = impl.catalog(unseal(row))
+    return {
+        "models": free_models.filter_free_models(
+            row.provider, catalog, row.free_tier_confirmed
+        )
+    }
 
 
 def rows(db, query):
@@ -473,8 +545,22 @@ def rows(db, query):
 
 @app.get("/api/providers", response_model=list[dto.Provider])
 def providers(user=Depends(current)):
+    result = []
     with engine.connect() as db:
-        return rows(db, sql.select(s.providers).order_by(s.providers.c.id))
+        for name in free_models.PROVIDER_PRIORITY:
+            enabled = db.scalar(
+                sql.select(s.providers.c.enabled).where(s.providers.c.id == name)
+            )
+            if enabled is None:
+                continue
+            result.append(
+                {
+                    "id": name,
+                    "enabled": bool(enabled),
+                    **free_models.free_provider_metadata(name),
+                }
+            )
+    return result
 
 
 class Candidate(Input):
@@ -491,13 +577,31 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
         raise HTTPException(422, "invalid_model")
     limit("verify-model", user.id, 10)
     with engine.connect() as db:
-        row = owned(db, s.credentials, user.id, ident)
+        row = credential_owned(db, user.id, ident)
+        if row.provider not in free_models.FREE_PROVIDERS:
+            raise HTTPException(409, "free_provider_unsupported")
+        if not free_models.credential_is_free_eligible(
+            row.provider, row.free_tier_confirmed
+        ):
+            raise HTTPException(409, "free_tier_confirmation_required")
+        if free_models.classify_free_model(
+            row.provider, body.model, row.free_tier_confirmed
+        ) is None:
+            raise HTTPException(422, "model_not_free")
+        local = db.execute(sql.select(s.models.c.pricing, s.models.c.available).where(
+            s.models.c.provider == row.provider, s.models.c.remote_id == body.model
+        )).first()
+        if local and (local.pricing == "paid" or not local.available):
+            raise HTTPException(422, "model_not_free")
         impl = adapter(db, row)
     secret = unseal(row)
-    if body.model not in impl.catalog(secret):
-        raise HTTPException(422, "model_unavailable")
+    catalog = free_models.filter_free_models(
+        row.provider, impl.catalog(secret), row.free_tier_confirmed
+    )
+    if body.model not in catalog:
+        raise HTTPException(422, "model_not_free")
     impl.infer(
-        secret, body.model, [{"role": "user", "content": "Reply OK"}], max_tokens=1
+        secret, body.model, [{"role": "user", "content": "Reply OK"}], max_tokens=32
     )
     with engine.begin() as db:
         current_key = db.execute(
@@ -512,11 +616,11 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
             provider=row.provider,
             remote_id=body.model,
             capabilities=["chat"],
-            pricing="unknown",
+            pricing="free",
             available=True,
         )
         db.execute(
-            stmt.on_conflict_do_nothing(index_elements=["provider", "remote_id"])
+            stmt.on_conflict_do_update(index_elements=["provider", "remote_id"], set_={"pricing": "free"}, where=s.models.c.pricing == "unknown")
         )
         model = db.scalar(
             sql.select(s.models.c.id).where(
@@ -535,16 +639,27 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
 @app.get("/api/models", response_model=list[dto.Model])
 def models(credential_id: str | None = None, user=Depends(current)):
     with engine.connect() as db:
-        return rows(
+        available = rows(
             db,
-            sql.text("""SELECT m.*, c.id AS credential_id,cm.verified AS last_verified,cm.streaming,
+            sql.text("""SELECT m.*, c.id AS credential_id,c.free_tier_confirmed,
+            cm.verified AS last_verified,cm.streaming,
             CASE WHEN c.provider='cloudflare' THEN 'account_id:token' ELSE 'api_key' END AS credential_type
             FROM models m JOIN credential_models cm ON cm.model=m.id JOIN credentials c ON c.id=cm.credential
             JOIN providers p ON p.id=c.provider WHERE c.owner=:owner AND p.enabled AND m.available AND m.provider=c.provider
-            AND cm.verified>:cutoff AND (CAST(:key AS text) IS NULL OR c.id=:key) ORDER BY m.remote_id,c.id""").bindparams(
+            AND m.pricing='free' AND cm.verified>:cutoff AND (CAST(:key AS text) IS NULL OR c.id=:key)
+            AND c.provider IN ('gemini','groq','openrouter')
+            ORDER BY m.remote_id,c.id""").bindparams(
                 owner=user.id, key=credential_id, cutoff=now() - 86400
             ),
         )
+    visible = []
+    for item in available:
+        if free_models.classify_free_model(
+            item["provider"], item["remote_id"], item["free_tier_confirmed"]
+        ) is None:
+            continue
+        visible.append(item)
+    return visible
 
 
 @app.post("/api/conversations", status_code=201, response_model=dto.Identifier)
@@ -598,6 +713,8 @@ def history(
                 s.messages.c.content,
                 sql.literal_column("outcome"),
                 s.messages.c.created,
+                sql.literal_column("provider"),
+                sql.literal_column("model"),
             )
             .where(s.messages.c.owner == user.id, s.messages.c.conversation == ident)
             .order_by(s.messages.c.created, s.messages.c.id)
@@ -610,7 +727,7 @@ def history(
 def complete(ident: str, body: Prompt, user=Depends(current), stream: bool = False):
     if stream and not body.request_id:
         raise HTTPException(422, "request_id_required")
-    turn = turns.reserve(engine, user.id, ident, body, owned, adapter, limit)
+    turn = turns.reserve(engine, user.id, ident, body, owned, adapter, limit, cache)
     return turns.streamed(engine, turn) if stream else turns.buffered(engine, turn)
 
 
