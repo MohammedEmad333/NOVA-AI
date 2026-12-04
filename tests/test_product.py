@@ -324,7 +324,7 @@ def test_atomic_master_key_rotation(client):
 
 @pytest.mark.parametrize("provider", REGISTRY)
 @pytest.mark.parametrize(
-    "status,expected", [(401, 422), (429, 429), (503, 502), (408, 504)]
+    "status,expected", [(400, 502), (401, 422), (402, 429), (429, 429), (503, 502), (408, 504)]
 )
 def test_provider_failure_matrix(provider, status, expected, monkeypatch):
     raw = ("a" * 32 + ":" if provider == "cloudflare" else "") + secrets.token_urlsafe(

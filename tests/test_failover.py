@@ -49,7 +49,8 @@ def test_quota_routing(client, monkeypatch, scenario):
         monkeypatch.setattr(free_models, "classify_free_model", fixture_classify)
         candidates = conditional + candidates
     keys, ids, calls = {}, {}, []
-    for provider, remote in candidates:
+    verified_at = int(time.time())
+    for rank, (provider, remote) in enumerate(candidates):
         if provider not in keys:
             keys[provider] = add(client, provider=provider)
         credential, _ = keys[provider]
@@ -80,7 +81,7 @@ def test_quota_routing(client, monkeypatch, scenario):
                 sa.text(
                     "INSERT INTO credential_models(credential,model,verified) VALUES(:c,:m,:t)"
                 ),
-                {"c": credential, "m": model, "t": int(time.time())},
+                {"c": credential, "m": model, "t": verified_at - rank},
             )
             ids[remote] = model
 

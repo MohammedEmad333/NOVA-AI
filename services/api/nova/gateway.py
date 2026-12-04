@@ -96,6 +96,13 @@ class CompatibleAdapter:
                             return
                         data = json.loads(chunk)
                         if "error" in data:
+                            error = data["error"]
+                            code = error.get("code") if isinstance(error, dict) else None
+                            if code in (402, 429, "402", "429"):
+                                raise HTTPException(429, "provider_quota_or_rate_limit",
+                                                    headers=quota_headers(res.headers))
+                            if code in (401, 403, "401", "403"):
+                                raise HTTPException(422, "credential_rejected")
                             raise ValueError("upstream error")
                         choices = data.get("choices") or []
                         piece = (

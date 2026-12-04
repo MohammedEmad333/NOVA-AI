@@ -52,7 +52,10 @@ def openrouter_free_chat(item):
     prices = item.get("pricing")
     if not isinstance(architecture, dict) or not isinstance(prices, dict):
         return False
-    if "text" not in (architecture.get("output_modalities") or []) or not {"prompt", "completion"} <= prices.keys():
+    if (
+        "text" not in (architecture.get("output_modalities") or [])
+        or not {"prompt", "completion"} <= prices.keys()
+    ):
         return False
     try:
         return all(Decimal(str(value)).is_zero() for value in prices.values())

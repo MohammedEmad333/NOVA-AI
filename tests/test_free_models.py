@@ -55,10 +55,17 @@ def test_auto_attempt_count_is_three():
 def test_live_openrouter_metadata_must_confirm_zero_pricing_and_text_output():
     from nova.providers import model_names
 
-    good = {"id": "nvidia/nemotron-3.5-lightning:free", "pricing": {"prompt": "0", "completion": "0"},
-            "architecture": {"output_modalities": ["text"]}}
+    good = {
+        "id": "nvidia/nemotron-3.5-lightning:free",
+        "pricing": {"prompt": "0", "completion": "0"},
+        "architecture": {"output_modalities": ["text"]},
+    }
     assert model_names("openrouter", {"data": [good]}) == [good["id"]]
-    for invalid in [{"pricing": {}}, {"pricing": {"prompt": "unknown", "completion": "0"}},
-                    {"pricing": {"prompt": "0", "completion": "1"}},
-                    {"architecture": {"output_modalities": ["embeddings"]}}, {"id": "unknown/chat:free"}]:
+    for invalid in [
+        {"pricing": {}},
+        {"pricing": {"prompt": "unknown", "completion": "0"}},
+        {"pricing": {"prompt": "0", "completion": "1"}},
+        {"architecture": {"output_modalities": ["embeddings"]}},
+        {"id": "unknown/chat:free"},
+    ]:
         assert model_names("openrouter", {"data": [good | invalid]}) == []

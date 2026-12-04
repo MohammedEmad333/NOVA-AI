@@ -35,7 +35,6 @@ class Turn:
     context: list
     candidates: list[Candidate]
     auto: bool
-    started: float
     cache: object
     limit: object
     provider_rpm: int
@@ -45,6 +44,7 @@ class Turn:
     credential: object = None
     adapter: object = None
     attempts: int = 0
+    attempt_started: float | None = None
 
     def activate(self, candidate):
         self.provider = candidate.provider
@@ -251,7 +251,6 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
             context=context,
             candidates=candidates,
             auto=automatic,
-            started=time.monotonic(),
             cache=cache,
             limit=limit,
             provider_rpm=policy.provider_rpm,
@@ -324,19 +323,20 @@ def finish(engine, turn, answer, status, usage, streamed=False):
             },
         ):
             return
-        db.execute(
-            s.usage.insert().values(
-                id=str(uuid4()),
-                owner=turn.owner,
-                provider=turn.provider,
-                model=turn.remote,
-                status=status,
-                latency_ms=int((time.monotonic() - turn.started) * 1000),
-                input_tokens=token_count(usage, "prompt_tokens"),
-                output_tokens=token_count(usage, "completion_tokens"),
-                created=int(time.time()),
+        if turn.attempt_started is not None:
+            db.execute(
+                s.usage.insert().values(
+                    id=str(uuid4()),
+                    owner=turn.owner,
+                    provider=turn.provider,
+                    model=turn.remote,
+                    status=status,
+                    latency_ms=int((time.monotonic() - turn.attempt_started) * 1000),
+                    input_tokens=token_count(usage, "prompt_tokens"),
+                    output_tokens=token_count(usage, "completion_tokens"),
+                    created=int(time.time()),
+                )
             )
-        )
         if streamed and status == "ok":
             db.execute(
                 sa.text(
@@ -399,6 +399,7 @@ def streamed(engine, turn):
         try:
             for index, candidate in enumerate(turn.candidates):
                 turn.activate(candidate)
+                turn.attempt_started = None
                 try:
                     turn.limit("provider", candidate.provider, turn.provider_rpm)
                 except HTTPException as exc:
@@ -406,7 +407,7 @@ def streamed(engine, turn):
                     break
 
                 turn.attempts += 1
-                attempt_started = time.monotonic()
+                attempt_started = turn.attempt_started = time.monotonic()
                 attempt_usage = {}
                 usage = attempt_usage
                 sent_any = False
@@ -472,7 +473,7 @@ def streamed(engine, turn):
                 },
             )
         else:
-            yield event("error", {"detail": status})
+            yield event("error", {"detail": status, "fallback_attempts": max(0, turn.attempts - 1)})
 
     return StreamingResponse(
         generate(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
@@ -486,6 +487,7 @@ def buffered(engine, turn):
     try:
         for index, candidate in enumerate(turn.candidates):
             turn.activate(candidate)
+            turn.attempt_started = None
             try:
                 turn.limit("provider", candidate.provider, turn.provider_rpm)
             except HTTPException as exc:
@@ -493,7 +495,7 @@ def buffered(engine, turn):
                 raise
 
             turn.attempts += 1
-            attempt_started = time.monotonic()
+            attempt_started = turn.attempt_started = time.monotonic()
             try:
                 answer, input_tokens, output_tokens = candidate.adapter.infer(
                     unseal(candidate.credential), candidate.remote, turn.context
