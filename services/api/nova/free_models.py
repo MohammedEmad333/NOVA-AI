@@ -2,7 +2,7 @@
 
 OpenRouter is restricted to explicit :free variants. Groq and Gemini require
 the credential owner to attest that the key belongs to that provider's Free
-tier; their model IDs are maintained against published limits and pricing.
+tier; their account-dependent models are withheld from inference.
 Unknown models are excluded.
 """
 
@@ -23,42 +23,23 @@ FREE_PROVIDERS = {
     },
     "groq": {
         "requires_confirmation": True,
-        "label": "Groq Free tier account only",
+        "label": "Groq Free tier attestation required; inference unavailable until billing can be verified",
         "source": "https://console.groq.com/docs/rate-limits",
     },
     "gemini": {
         "requires_confirmation": True,
-        "label": "Gemini API Free tier account only",
+        "label": "Gemini Free tier attestation required; inference unavailable until billing can be verified",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
     },
 }
 
-GROQ_FREE_CHAT_MODELS = frozenset(
+# Explicit chat variants reviewed against the provider collection on 2026-12-04.
+# Discovery must still find the exact variant for the user's credential.
+OPENROUTER_FREE_CHAT_MODELS = frozenset(
     {
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-20b",
-        "openai/gpt-oss-safeguard-20b",
-        "qwen/qwen3.8-27b",
-    }
-)
-
-GEMINI_FREE_CHAT_MODELS = frozenset(
-    {
-        "gemini-3.8-flash",
-        "gemini-3.6-flash",
-        "gemini-3.1-flash-lite",
-    }
-)
-
-OPENROUTER_NON_CHAT_FREE_MODELS = frozenset(
-    {
-        "scaledown/toolcall:free",
-        "respan/span-01-lite:free",
-        "perplexity/pplx-decider-v1.3:free",
-        "perplexity/pplx-decider-flash-v1.3:free",
-        "nvidia/nemotron-3.5-embed-1b:free",
-        "nvidia/nemotron-3.5-embed-8b:free",
-        "nvidia/nemotron-3.5-rerank-8b:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3.5-lightning:free",
     }
 )
 
@@ -71,26 +52,17 @@ PROVIDER_PRIORITY = {
 MAX_FREE_ATTEMPTS = 3
 
 
-def normalize_model(provider: str, remote_id: str) -> str:
-    if provider == "gemini":
-        return remote_id.removeprefix("models/")
-    return remote_id
-
-
 def classify_free_model(
     provider: str, remote_id: str, free_tier_confirmed: bool
 ) -> FreeModel | None:
-    model = normalize_model(provider, remote_id)
-    if provider == "openrouter":
-        if model.endswith(":free") and model not in OPENROUTER_NON_CHAT_FREE_MODELS:
-            return FreeModel("no_billing_required", "openrouter-free-variant")
-        return None
-    if not free_tier_confirmed:
-        return None
-    if provider == "groq" and model in GROQ_FREE_CHAT_MODELS:
-        return FreeModel("free_tier_quota", "groq-free-tier")
-    if provider == "gemini" and model in GEMINI_FREE_CHAT_MODELS:
-        return FreeModel("free_tier_quota", "gemini-free-tier")
+    if (
+        provider == "openrouter"
+        and remote_id.endswith(":free")
+        and remote_id in OPENROUTER_FREE_CHAT_MODELS
+    ):
+        return FreeModel("no_billing_required", "openrouter-free-variant")
+    # Groq and Gemini pricing depends on the organization/project. A saved
+    # attestation cannot constrain an upgraded key at the time of inference.
     return None
 
 

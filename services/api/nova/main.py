@@ -588,6 +588,11 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
             row.provider, body.model, row.free_tier_confirmed
         ) is None:
             raise HTTPException(422, "model_not_free")
+        local = db.execute(sql.select(s.models.c.pricing, s.models.c.available).where(
+            s.models.c.provider == row.provider, s.models.c.remote_id == body.model
+        )).first()
+        if local and (local.pricing == "paid" or not local.available):
+            raise HTTPException(422, "model_not_free")
         impl = adapter(db, row)
     secret = unseal(row)
     catalog = free_models.filter_free_models(
@@ -615,7 +620,7 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
             available=True,
         )
         db.execute(
-            stmt.on_conflict_do_nothing(index_elements=["provider", "remote_id"])
+            stmt.on_conflict_do_update(index_elements=["provider", "remote_id"], set_={"pricing": "free"}, where=s.models.c.pricing == "unknown")
         )
         model = db.scalar(
             sql.select(s.models.c.id).where(
@@ -641,7 +646,7 @@ def models(credential_id: str | None = None, user=Depends(current)):
             CASE WHEN c.provider='cloudflare' THEN 'account_id:token' ELSE 'api_key' END AS credential_type
             FROM models m JOIN credential_models cm ON cm.model=m.id JOIN credentials c ON c.id=cm.credential
             JOIN providers p ON p.id=c.provider WHERE c.owner=:owner AND p.enabled AND m.available AND m.provider=c.provider
-            AND cm.verified>:cutoff AND (CAST(:key AS text) IS NULL OR c.id=:key)
+            AND m.pricing='free' AND cm.verified>:cutoff AND (CAST(:key AS text) IS NULL OR c.id=:key)
             AND c.provider IN ('gemini','groq','openrouter')
             ORDER BY m.remote_id,c.id""").bindparams(
                 owner=user.id, key=credential_id, cutoff=now() - 86400
@@ -653,7 +658,6 @@ def models(credential_id: str | None = None, user=Depends(current)):
             item["provider"], item["remote_id"], item["free_tier_confirmed"]
         ) is None:
             continue
-        item["pricing"] = "free"
         visible.append(item)
     return visible
 

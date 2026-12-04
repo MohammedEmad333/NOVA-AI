@@ -5,6 +5,7 @@ import json
 import time
 from contextlib import aclosing
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -105,7 +106,7 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
             JOIN models m ON m.id=cm.model
             JOIN providers p ON p.id=c.provider
             WHERE c.owner=:owner AND p.enabled AND m.available AND m.provider=c.provider
-            AND cm.verified>:cutoff
+            AND m.pricing='free' AND cm.verified>:cutoff
             AND c.provider IN ('gemini','groq','openrouter')
             AND (CAST(:credential AS text) IS NULL OR c.id=:credential)
             AND (CAST(:model AS text) IS NULL OR m.id=:model)
@@ -198,7 +199,7 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
 
         db.execute(
             sa.text(
-                "UPDATE turns SET state='interrupted' WHERE owner=:owner AND state='running' AND started < :now-120"
+                "UPDATE turns SET state='interrupted' WHERE owner=:owner AND state='running' AND started < :now-300"
             ),
             args,
         )
@@ -271,7 +272,7 @@ def record_quota_attempt(engine, turn, candidate, started, usage):
                 id=str(uuid4()),
                 owner=turn.owner,
                 provider=candidate.provider,
-                model=candidate.model,
+                model=candidate.remote,
                 status="quota_exhausted",
                 latency_ms=int((time.monotonic() - started) * 1000),
                 input_tokens=token_count(usage, "prompt_tokens"),
@@ -284,9 +285,12 @@ def record_quota_attempt(engine, turn, candidate, started, usage):
 def set_cooldown(turn, candidate, exc):
     raw = (exc.headers or {}).get("Retry-After")
     try:
-        seconds = int(float(raw)) if raw is not None else 60
+        seconds = int(raw) if raw is not None else 60
     except (TypeError, ValueError):
-        seconds = 60
+        try:
+            seconds = int(parsedate_to_datetime(raw).timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError, OSError):
+            seconds = 60
     seconds = max(5, min(seconds, 86400))
     try:
         stored = turn.cache.set(
@@ -395,15 +399,16 @@ def streamed(engine, turn):
         try:
             for index, candidate in enumerate(turn.candidates):
                 turn.activate(candidate)
-                turn.attempts += 1
                 try:
                     turn.limit("provider", candidate.provider, turn.provider_rpm)
                 except HTTPException as exc:
                     status = exc.detail
                     break
 
+                turn.attempts += 1
                 attempt_started = time.monotonic()
                 attempt_usage = {}
+                usage = attempt_usage
                 sent_any = False
                 try:
                     async with aclosing(
@@ -481,13 +486,13 @@ def buffered(engine, turn):
     try:
         for index, candidate in enumerate(turn.candidates):
             turn.activate(candidate)
-            turn.attempts += 1
             try:
                 turn.limit("provider", candidate.provider, turn.provider_rpm)
             except HTTPException as exc:
                 status = exc.detail
                 raise
 
+            turn.attempts += 1
             attempt_started = time.monotonic()
             try:
                 answer, input_tokens, output_tokens = candidate.adapter.infer(

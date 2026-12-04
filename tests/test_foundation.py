@@ -11,6 +11,7 @@ from nova import gateway
 from nova import schema_v1 as s
 from nova.main import app, engine
 from nova.security import digest, unseal
+from sqlalchemy.dialects.postgresql import insert
 
 
 def account(c):
@@ -149,24 +150,25 @@ def test_csrf_and_files(client):
 def test_inference(client, tenant, monkeypatch):
     from httpx import Request, Response
 
-    ident, raw = add(client)
+    ident, raw = add(client, provider="openrouter")
     chat = client.post("/api/conversations", json={"title": "Chat"}).json()["id"]
     model = str(uuid4())
-    remote_model = "openai/gpt-oss-120b"
+    remote_model = "nvidia/nemotron-3-ultra-550b-a55b:free"
     with engine.begin() as db:
         db.execute(
-            s.providers.update().where(s.providers.c.id == "groq").values(enabled=True)
+            s.providers.update().where(s.providers.c.id == "openrouter").values(enabled=True)
         )
         db.execute(
-            s.models.insert().values(
+            insert(s.models).values(
                 id=model,
-                provider="groq",
+                provider="openrouter",
                 remote_id=remote_model,
                 capabilities=["chat"],
-                pricing="unknown",
+                pricing="free",
                 available=True,
-            )
+            ).on_conflict_do_nothing()
         )
+        model = db.scalar(sql.select(s.models.c.id).where(s.models.c.provider == "openrouter", s.models.c.remote_id == remote_model))
     calls = []
     verification_max_tokens = []
     code = 200
@@ -179,7 +181,7 @@ def test_inference(client, tenant, monkeypatch):
             assert kwargs["json"]["api_key"] == raw
             assert (
                 kwargs["json"]["disable_fallbacks"]
-                and kwargs["json"]["model"] == "groq/" + remote_model
+                and kwargs["json"]["model"] == "openrouter/" + remote_model
             )
             if kwargs["json"].get("max_tokens") == 32:
                 verification_max_tokens.append(kwargs["json"]["max_tokens"])
@@ -241,7 +243,7 @@ def test_inference(client, tenant, monkeypatch):
     assert len(usage) == 4
     ok = next(r for r in usage if r["status"] == "ok")
     assert (ok["input_tokens"], ok["output_tokens"]) == (3, 2)
-    assert all(r["owner"] == tenant and r["provider"] == "groq" for r in usage)
+    assert all(r["owner"] == tenant and r["provider"] == "openrouter" for r in usage)
     assert client.delete("/api/conversations/" + chat).status_code == 204
     with engine.connect() as db:
         assert not db.scalar(
