@@ -12,7 +12,8 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from . import free_models, schema_v1 as s
+from . import free_models
+from . import schema_v1 as s
 from .security import digest, unseal
 
 
