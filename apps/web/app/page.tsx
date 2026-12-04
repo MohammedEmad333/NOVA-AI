@@ -193,7 +193,7 @@ export default function Home() {
           </ul>
           {probe&&<form onSubmit={e=>{e.preventDefault();const model=new FormData(e.currentTarget).get("model");void run(async()=>{await api("credentials/"+probe.id+"/verify-model","POST",{model});setStatus(t("Model verified for this key","تم التحقق من النموذج لهذا المفتاح"));setProbe(null)})}}>
             <label>{t("Discovered models","النماذج المكتشفة")}<select name="model">{probe.models.map(m=><option key={m}>{m}</option>)}</select></label>
-            <button disabled={busy||!probe.models.length}>{t("Verify model · sends a one-token request","تحقق من النموذج · يرسل طلبًا برمز واحد")}</button></form>}
+            <button disabled={busy||!probe.models.length}>{t("Verify model · sends a short request (up to 32 tokens)","تحقق من النموذج · يرسل طلبًا قصيرًا (حتى 32 رمزًا)")}</button></form>}
           <form
             key={edit?.id ?? "new"}
             onSubmit={(e) => {
