@@ -72,8 +72,10 @@ def test_health(client):
         assert client.get("/api/health/" + path).is_success
 
 
-def test_free_provider_surface_and_attestation(client):
-    providers = client.get("/api/providers").json()
+def test_free_provider_surface_and_attestation(client, tenant):
+    response = client.get("/api/providers")
+    assert response.status_code == 200, response.text
+    providers = response.json()
     assert {item["id"] for item in providers} == {"gemini", "groq", "openrouter"}
     assert all(item["free_supported"] for item in providers)
     assert client.post(

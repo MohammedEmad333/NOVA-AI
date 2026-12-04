@@ -12,7 +12,7 @@ class FakeApi extends Api {
   ]) async {
     if (path.startsWith('models?'))
       return [
-        {'id': 'm', 'remote_id': 'chat-demo', 'pricing': 'unknown'},
+        {'id': 'm', 'remote_id': 'chat-demo', 'pricing': 'free'},
       ];
     if (path.contains('/messages'))
       return [
@@ -40,7 +40,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('chat-demo · unknown'), findsOneWidget);
+    expect(find.text('Automatic free failover'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButton<bool>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose a free model').last);
+    await tester.pumpAndSettle();
+    expect(find.text('chat-demo · free'), findsOneWidget);
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Yesterday'));
