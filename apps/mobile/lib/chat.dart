@@ -31,7 +31,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
   List<dynamic> chats = [], messages = [], models = [];
   String? credential, model, id;
   String live = '', status = '', retry = '';
-  bool busy = false;
+  bool busy = false, automatic = true;
   ChatStream? stream;
   String t(String e, String a) => widget.ar ? a : e;
   @override
@@ -88,7 +88,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> send(String text) async {
-    if (busy || text.trim().isEmpty || model == null) return;
+    if (busy || text.trim().isEmpty || (!automatic && model == null)) return;
     final active = ChatStream();
     stream = active;
     setState(() {
@@ -113,12 +113,14 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
           {'role': 'user', 'content': text},
         ],
       );
-      await for (final part in active.receive(widget.api, id!, {
+      final payload = <String, dynamic>{
         'content': text,
-        'credential_id': credential,
-        'model_id': model,
+        'routing_mode': automatic ? 'auto' : 'manual',
         'request_id': requestId(),
-      })) {
+        if (!automatic) 'credential_id': credential,
+        if (!automatic) 'model_id': model,
+      };
+      await for (final part in active.receive(widget.api, id!, payload)) {
         if (mounted) setState(() => live += part);
       }
     } catch (_) {
@@ -189,7 +191,19 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
         padding: const EdgeInsets.all(12),
         child: Column(
           children: [
-            DropdownButton<String>(
+            DropdownButton<bool>(
+              isExpanded: true,
+              value: automatic,
+              items: [
+                DropdownMenuItem(value: true, child: Text(t('Automatic free failover', 'تبديل مجاني تلقائي'))),
+                DropdownMenuItem(value: false, child: Text(t('Choose a free model', 'اختيار نموذج مجاني'))),
+              ],
+              onChanged: busy ? null : (value) => setState(() {
+                automatic = value ?? true;
+                if (automatic) status = '';
+              }),
+            ),
+            if (!automatic) DropdownButton<String>(
               isExpanded: true,
               hint: Text(t('Credential', 'المفتاح')),
               value: credential,
@@ -211,7 +225,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
                       load();
                     },
             ),
-            DropdownButton<String>(
+            if (!automatic) DropdownButton<String>(
               isExpanded: true,
               hint: Text(
                 t('Verify a model in Keys', 'تحقق من نموذج في شاشة المفاتيح'),
@@ -279,7 +293,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
                   icon: Icon(busy ? Icons.stop : Icons.send),
                   onPressed: busy
                       ? () => stream?.stop()
-                      : model == null
+                      : (!automatic && model == null)
                       ? null
                       : () => send(input.text),
                 ),

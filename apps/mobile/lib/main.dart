@@ -43,7 +43,7 @@ class _Home extends State<Home> {
       password = TextEditingController(),
       label = TextEditingController(),
       keyText = TextEditingController();
-  bool busy = false, signup = false;
+  bool busy = false, signup = false, freeTierConfirmed = false;
   String provider = 'groq', status = '';
   String? editing, tested, chosen;
   List<dynamic> discovered = [];
@@ -220,6 +220,7 @@ class _Home extends State<Home> {
                             : () => setState(() {
                                 editing = k['id'];
                                 provider = k['provider'];
+                                freeTierConfirmed = k['free_tier_confirmed'] == true;
                                 label.text = k['label'];
                                 keyText.clear();
                               }),
@@ -290,7 +291,28 @@ class _Home extends State<Home> {
                 ],
                 onChanged: editing != null
                     ? null
-                    : (p) => setState(() => provider = p!),
+                    : (p) => setState(() {
+                        provider = p!;
+                        freeTierConfirmed = false;
+                      }),
+              ),
+            if (provider == 'groq' || provider == 'gemini')
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: freeTierConfirmed,
+                onChanged: busy ? null : (value) => setState(() => freeTierConfirmed = value ?? false),
+                title: Text(t(
+                  "I confirm this key belongs to my provider's Free tier",
+                  "أؤكد أن هذا المفتاح تابع للخطة المجانية لدى المزوّد",
+                )),
+              ),
+            if (provider == 'openrouter')
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(t(
+                  "Only explicitly :free models are eligible.",
+                  "تُقبل فقط النماذج المصنّفة صراحةً :free.",
+                )),
               ),
             field(t('Label', 'اسم المفتاح'), label),
             field(
@@ -306,6 +328,7 @@ class _Home extends State<Home> {
                 'label': label.text,
                 'key': keyText.text,
                 if (editing == null) 'provider': provider,
+                'free_tier_confirmed': freeTierConfirmed,
               };
               await api.call(
                 editing == null ? 'credentials' : 'credentials/$editing',
@@ -313,6 +336,7 @@ class _Home extends State<Home> {
                 data,
               );
               clearKey();
+              freeTierConfirmed = false;
               await refresh();
             }),
             if (editing != null)
