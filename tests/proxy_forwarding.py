@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -100,20 +101,27 @@ def main():
                 "19420",
             ],
             env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
         ) as proc:
+            startup = deque(maxlen=40)
+            def capture():
+                for line in proc.stdout:
+                    startup.append(line.rstrip()[:600].replace(token, "[redacted]"))
+
+            threading.Thread(target=capture, daemon=True).start()
             try:
                 for _ in range(480):
                     if proc.poll() is not None:
-                        raise RuntimeError("Gateway startup failed")
+                        raise RuntimeError(f"Gateway exited ({proc.returncode})\n" + "\n".join(startup))
                     try:
-                        with urlopen(root + "/health/liveliness", timeout=1):
+                        with urlopen(root + "/health/readiness", timeout=1):
                             break
                     except OSError:
                         time.sleep(0.5)
                 else:
-                    raise RuntimeError("Gateway readiness timeout")
+                    raise RuntimeError("Gateway readiness timeout\n" + "\n".join(startup))
                 expected = []
                 for entry in config["model_list"]:
                     provider = entry["model_name"].split("/")[0]
