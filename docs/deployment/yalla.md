@@ -83,6 +83,16 @@ sudo docker compose -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f c
 
 Review that only NOVA services are listed, application images use the exact SHA tag, build definitions have been removed by the production overlay, and only Web/API ingress publish localhost ports. Never paste resolved Compose output into chat because it can contain credentials.
 
+## 5A. Approved immutable image release
+
+The PR #7 release is pinned to main commit `18d747b26b8f3482635c6812d196a6c6fce96cf1`. The startup guard in `infrastructure/docker/start.sh` accepts this exact image tag only. The successful ARM64 publication run is [47401336901](https://github.com/MohammedEmad333/NOVA-AI/actions/runs/47401336901). Verified private GHCR image digests:
+
+- API: `sha256:9b7006aa4defae41bcce156a741c13dc0689f46585253180621225e9cf44ca9c`
+- Gateway: `sha256:6ac687a9c5904895f521fbbc076e82971a0c36bd5fbc33cfe7afc99bd16bb74a`
+- Web: `sha256:d29b7e8f7c3783593a36fbbd9b4c2c9b142054366d0169582635c6812d196a6c6fce96cf1`
+
+All three images were verified as `linux/arm64`, matched the release revision label, and were pulled by the publishing workflow. Do not replace these values with `latest` or a floating tag.
+
 ## 6. First production startup
 
 Startup is a production change. Confirm a current backup destination and recovery-key custody, review the exact commit, image digests, Compose service list, resource budget and host preflight. Then run the deployment script and type its confirmation when prompted:
