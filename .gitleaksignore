@@ -3,3 +3,5 @@ d7638444f9506521a28232ab2bed74ac2609d2da:.github/workflows/foundation.yml:generi
 d7638444f9506521a28232ab2bed74ac2609d2da:.github/workflows/foundation.yml:generic-api-key:115
 d7638444f9506521a28232ab2bed74ac2609d2da:.github/workflows/foundation.yml:generic-api-key:116
 d7638444f9506521a28232ab2bed74ac2609d2da:.github/workflows/foundation.yml:generic-api-key:117
+# Public immutable OCI image digest; not a credential.
+9e0470b17ecba43437e7f81386f3f56ede1731ec:infrastructure/docker/upgrade-existing.sh:generic-api-key:9
