@@ -221,7 +221,7 @@ def test_inference(client, tenant, monkeypatch):
         and calls == []
     )
     assert client.post("/api/credentials/" + ident + "/test").json() == {
-        "models": [model]
+        "models": [remote_model]
     }
     assert client.post(path, json=args).status_code == 409
     assert client.post(

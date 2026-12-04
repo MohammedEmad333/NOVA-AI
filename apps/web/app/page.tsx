@@ -30,7 +30,7 @@ export default function Home() {
       api<Provider[]>("providers"),
     ]);
     const availableProviders = p.map((v) => v.id);
-    setProviders(availableProviders);
+    setProviders(p);
     setSelectedProvider((current) =>
       availableProviders.includes(current)
         ? current

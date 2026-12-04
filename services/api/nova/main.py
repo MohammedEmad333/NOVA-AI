@@ -545,17 +545,22 @@ def rows(db, query):
 
 @app.get("/api/providers", response_model=list[dto.Provider])
 def providers(user=Depends(current)):
+    result = []
     with engine.connect() as db:
-        available = rows(
-            db,
-            sql.select(s.providers)
-            .where(s.providers.c.id.in_(tuple(free_models.FREE_PROVIDERS)))
-            .order_by(s.providers.c.id),
-        )
-    return [
-        provider | free_models.free_provider_metadata(provider["id"])
-        for provider in available
-    ]
+        for name in free_models.PROVIDER_PRIORITY:
+            enabled = db.scalar(
+                sql.select(s.providers.c.enabled).where(s.providers.c.id == name)
+            )
+            if enabled is None:
+                continue
+            result.append(
+                {
+                    "id": name,
+                    "enabled": bool(enabled),
+                    **free_models.free_provider_metadata(name),
+                }
+            )
+    return result
 
 
 class Candidate(Input):

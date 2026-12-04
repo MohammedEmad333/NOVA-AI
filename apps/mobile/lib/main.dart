@@ -317,8 +317,8 @@ class _Home extends State<Home> {
             field(t('Label', 'اسم المفتاح'), label),
             field(
               t(
-                'New API key (Cloudflare: account ID:token)',
-                'مفتاح جديد (Cloudflare: معرّف الحساب:الرمز)',
+                'New API key',
+                'مفتاح API جديد',
               ),
               keyText,
               secret: true,
