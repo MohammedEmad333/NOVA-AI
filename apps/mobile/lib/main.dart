@@ -44,7 +44,7 @@ class _Home extends State<Home> {
       label = TextEditingController(),
       keyText = TextEditingController();
   bool busy = false, signup = false, freeTierConfirmed = false;
-  String provider = 'groq', status = '';
+  String provider = 'openrouter', status = '';
   String? editing, tested, chosen;
   List<dynamic> discovered = [];
   bool recovering = false;
@@ -302,7 +302,7 @@ class _Home extends State<Home> {
                 value: freeTierConfirmed,
                 onChanged: busy ? null : (value) => setState(() => freeTierConfirmed = value ?? false),
                 title: Text(t(
-                  "I confirm this key belongs to my provider's Free tier",
+                  "I confirm this key belongs to my provider's Free tier. Chat is unavailable until NOVA can verify billing.",
                   "أؤكد أن هذا المفتاح تابع للخطة المجانية لدى المزوّد",
                 )),
               ),

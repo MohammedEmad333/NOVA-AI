@@ -123,6 +123,9 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
       await for (final part in active.receive(widget.api, id!, payload)) {
         if (mounted) setState(() => live += part);
       }
+      if (mounted && active.fallbackAttempts > 0) {
+        setState(() => status = "${t('Fallback attempts', 'محاولات التبديل')}: ${active.fallbackAttempts}");
+      }
     } catch (_) {
       if (mounted)
         setState(() {
@@ -253,6 +256,8 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
                             Text(
                               m['role'] == 'user' ? t('You', 'أنت') : 'NOVA',
                             ),
+                            if (m['provider'] != null && m['model'] != null)
+                              Text("${m['provider']} · ${m['model']}"),
                             if (m['outcome'] != null && m['outcome'] != 'ok')
                               Text(m['outcome']),
                             MarkdownBody(

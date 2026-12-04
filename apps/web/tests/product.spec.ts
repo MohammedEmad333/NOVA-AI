@@ -13,13 +13,13 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  else if(path==='/api/accounts/redeem'||path==='/api/accounts/request-code')response={ok:true};
  else if(!auth){status=401;response={detail:'login_required'}}
  else if(path==='/api/providers')response=[{id:'gemini',enabled:true,free_supported:true,free_tier_confirmation_required:true,free_policy:'Gemini Free tier'},{id:'groq',enabled:true,free_supported:true,free_tier_confirmation_required:true,free_policy:'Groq Free tier'},{id:'openrouter',enabled:true,free_supported:true,free_tier_confirmation_required:false,free_policy:'OpenRouter :free only'}];
- else if(path==='/api/credentials'){if(req.method==='POST')key=true;response=key?[{id:'k',provider:'groq',label:'Personal',free_tier_confirmed:true}]:[];}
- else if(path.endsWith('/test'))response={models:['chat-demo']};
+ else if(path==='/api/credentials'){if(req.method==='POST')key=true;response=key?[{id:'k',provider:'openrouter',label:'Personal',free_tier_confirmed:true}]:[];}
+ else if(path.endsWith('/test'))response={models:['nvidia/nemotron-3.5-lightning:free']};
  else if(path.endsWith('/verify-model')){verified=true;response={id:'m'}}
- else if(path==='/api/models')response=verified?[{id:'m',remote_id:'chat-demo',pricing:'free'}]:[];
+ else if(path==='/api/models')response=verified?[{id:'m',remote_id:'nvidia/nemotron-3.5-lightning:free',pricing:'free'}]:[];
  else if(path==='/api/conversations'){if(req.method==='POST')chat=true;response=req.method==='POST'?{id:'c'}:chat?[{id:'c',title:'Hello'}]:[]}
  else if(path.endsWith('/messages')&&req.method==='POST'){
- res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('event: delta\ndata: {"text":"First chunk"}\n\n');finish=()=>{completed=true;res.end('event: delta\ndata: {"text":" arrived"}\n\nevent: done\ndata: {}\n\n')};return;
+ res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('event: delta\ndata: {"text":"First chunk"}\n\n');finish=()=>{completed=true;res.end('event: delta\ndata: {"text":" arrived"}\n\nevent: done\ndata: {"provider":"openrouter","model":"nvidia/nemotron-3.5-lightning:free","fallback_attempts":1}\n\n')};return;
  }else if(path.endsWith('/messages'))response=completed?[{id:'1',role:'user',content:'Hello',outcome:'ok'},{id:'2',role:'assistant',content:'First chunk arrived',outcome:'ok'}]:[];
  res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(response));
  });
@@ -35,7 +35,7 @@ test('account, credential controls, incremental chat and RTL history',async({pag
   groq:'https://console.groq.com/keys',
   openrouter:'https://openrouter.ai/settings/keys',
  };
- await expect(page.locator('#provider-select')).toHaveValue('gemini');
+ await expect(page.locator('#provider-select')).toHaveValue('openrouter');
  for(const [provider,url] of Object.entries(providerLinks)){
   await page.locator('#provider-select').selectOption(provider);
   const link=page.getByRole('link',{name:'Get API Key'});
@@ -45,9 +45,11 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  }
  await page.locator('#provider-select').selectOption('groq');
  await page.locator('input[name="free_tier_confirmed"]').check();
+ await page.locator('#provider-select').selectOption('openrouter');
  await page.getByLabel('Label',{exact:true}).fill('Personal');await page.getByLabel(/New API key/).fill('synthetic');await page.getByRole('button',{name:'Save key'}).click();
  await page.getByRole('button',{name:'Test',exact:true}).click();await page.getByRole('button',{name:/Verify model ·/}).click();await page.getByRole('button',{name:'Chat',exact:true}).click();
  await page.getByLabel('Message',{exact:true}).fill('Hello');await page.getByLabel('Message',{exact:true}).press('Enter');await expect(page.locator('.partial')).toHaveText('First chunk');finish();
+ await expect(page.getByText(/fallback attempts: 1/)).toBeVisible();
  await expect(page.getByRole('button',{name:'Copy',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'New conversation'}).click();await page.getByRole('navigation').getByRole('button',{name:'Hello'}).click();await expect(page.locator('.bubble.assistant')).toContainText('First chunk arrived');
  await page.getByRole('button',{name:'العربية'}).click();await expect(page.locator('html')).toHaveAttribute('dir','rtl');

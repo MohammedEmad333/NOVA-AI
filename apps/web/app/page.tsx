@@ -19,7 +19,7 @@ export default function Home() {
     [busy, setBusy] = useState(false),
     [signup, setSignup] = useState(false),
     [edit, setEdit] = useState<Key | null>(null),
-    [selectedProvider, setSelectedProvider] = useState("gemini"),
+    [selectedProvider, setSelectedProvider] = useState("openrouter"),
     [freeTierConfirmed, setFreeTierConfirmed] = useState(false);
   const t = (en: string, arabic: string) => (ar ? arabic : en);
   const activeProvider = edit?.provider ?? selectedProvider;
@@ -136,8 +136,8 @@ export default function Home() {
           <h1>{t("Provider credentials", "مفاتيح المزوّدين")}</h1>
           <p>
             {t(
-              "Each request uses the provider key you select.",
-              "يستخدم كل طلب مفتاح المزوّد الذي تختاره.",
+              "Chat uses your own verified provider credentials.",
+              "تستخدم المحادثة مفاتيح المزوّدين التي تحققتَ منها.",
             )}
           </p>
           <ul>
@@ -257,7 +257,7 @@ export default function Home() {
                   required={!edit}
                 />
                 {t(
-                  "I confirm this API key belongs to my provider's Free tier.",
+                  "I confirm this API key belongs to my provider's Free tier. Chat is unavailable until NOVA can verify billing.",
                   "أؤكد أن مفتاح API هذا تابع للخطة المجانية لدى المزوّد.",
                 )}
               </label>
