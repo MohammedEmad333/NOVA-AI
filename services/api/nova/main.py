@@ -197,7 +197,7 @@ class Chat(Input):
 
 class Prompt(Input):
     request_id: UUID | None = None
-    routing_mode: Literal["auto", "manual"] = "manual"
+    routing_mode: Literal["auto", "manual"] = "auto"
     credential_id: str | None = Field(default=None, max_length=64)
     model_id: str | None = Field(default=None, max_length=128)
     content: str = Field(min_length=1, max_length=12000)
@@ -389,7 +389,7 @@ def list_keys(user=Depends(current)):
                     s.credentials.c.id,
                     s.credentials.c.label,
                     s.credentials.c.provider,
-                    s.credentials.c.free_tier_confirmed,
+                    sql.literal_column("free_tier_confirmed").label("free_tier_confirmed"),
                 )
                 .where(
                     s.credentials.c.owner == user.id,
@@ -411,14 +411,19 @@ def add_key(body: NewKey, user=Depends(current)):
     ident = uid()
     with engine.begin() as db:
         db.execute(
-            s.credentials.insert().values(
-                id=ident,
-                owner=user.id,
-                label=body.label,
-                provider=body.provider,
-                sealed=seal(body.key.get_secret_value(), user.id, body.provider, ident),
-                free_tier_confirmed=body.free_tier_confirmed,
-            )
+            sql.text(
+                """INSERT INTO credentials(
+                    id,owner,label,provider,sealed,free_tier_confirmed
+                ) VALUES(:id,:owner,:label,:provider,:sealed,:confirmed)"""
+            ),
+            {
+                "id": ident,
+                "owner": user.id,
+                "label": body.label,
+                "provider": body.provider,
+                "sealed": seal(body.key.get_secret_value(), user.id, body.provider, ident),
+                "confirmed": body.free_tier_confirmed,
+            },
         )
         audit(db, user.id, "credential.created")
     return {
@@ -447,9 +452,18 @@ def replace_key(ident: str, body: Key, user=Depends(current)):
                 body.key.get_secret_value(), user.id, row.provider, ident
             )
         db.execute(
-            s.credentials.update()
-            .where(s.credentials.c.owner == user.id, s.credentials.c.id == ident)
-            .values(**values)
+            sql.text(
+                """UPDATE credentials
+                SET label=:label,sealed=:sealed,free_tier_confirmed=:confirmed
+                WHERE id=:id AND owner=:owner"""
+            ),
+            {
+                "label": body.label,
+                "sealed": values.get("sealed", row.sealed),
+                "confirmed": next_confirmed,
+                "id": ident,
+                "owner": user.id,
+            },
         )
         if body.key is not None or next_confirmed != row.free_tier_confirmed:
             db.execute(
@@ -679,8 +693,8 @@ def history(
                 s.messages.c.content,
                 sql.literal_column("outcome"),
                 s.messages.c.created,
-                s.messages.c.provider,
-                s.messages.c.model,
+                sql.literal_column("provider"),
+                sql.literal_column("model"),
             )
             .where(s.messages.c.owner == user.id, s.messages.c.conversation == ident)
             .order_by(s.messages.c.created, s.messages.c.id)

@@ -62,7 +62,6 @@ credentials = s.Table(
     s.Column("provider", s.ForeignKey("providers.id"), nullable=False),
     col("label"),
     col("sealed", s.LargeBinary),
-    col("free_tier_confirmed", s.Boolean, server_default=s.false()),
 )
 chats = s.Table(
     "conversations",
@@ -82,8 +81,6 @@ messages = s.Table(
     col("role"),
     col("content", s.Text),
     col("created", s.BigInteger),
-    s.Column("provider", s.String, nullable=True),
-    s.Column("model", s.String, nullable=True),
     s.ForeignKeyConstraint(
         ["owner", "conversation"],
         ["conversations.owner", "conversations.id"],

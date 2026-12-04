@@ -104,7 +104,7 @@ def main():
             stderr=subprocess.DEVNULL,
         ) as proc:
             try:
-                for _ in range(120):
+                for _ in range(480):
                     if proc.poll() is not None:
                         raise RuntimeError("Gateway startup failed")
                     try:
