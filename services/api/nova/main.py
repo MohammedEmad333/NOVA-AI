@@ -497,7 +497,7 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
     if body.model not in impl.catalog(secret):
         raise HTTPException(422, "model_unavailable")
     impl.infer(
-        secret, body.model, [{"role": "user", "content": "Reply OK"}], max_tokens=1
+        secret, body.model, [{"role": "user", "content": "Reply OK"}], max_tokens=32
     )
     with engine.begin() as db:
         current_key = db.execute(
