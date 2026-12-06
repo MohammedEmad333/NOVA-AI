@@ -34,7 +34,7 @@ def test_upgrade_requires_fresh_offhost_verified_backup_and_is_scoped():
     assert "BACKUP VERIFIED OFF-HOST" in source
     assert "sha256sum --check" in source
     assert "gpg --list-packets" in source
-    assert "gpg --decrypt" in source
+    assert "gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --decrypt" in source
     assert "pg_restore --list <" in source
     assert "cmp -s" in source
     assert "MIGRATE_IMAGE=%s" in source
