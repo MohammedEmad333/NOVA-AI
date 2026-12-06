@@ -1,8 +1,10 @@
+import os
+import pathlib
+import stat
 import subprocess
-from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 BACKUP = ROOT / "infrastructure/docker/backup-existing.sh"
 UPGRADE = ROOT / "infrastructure/docker/upgrade-existing.sh"
 ROLLBACK = ROOT / "infrastructure/docker/rollback-existing.sh"
@@ -57,9 +59,6 @@ def test_rollback_keeps_database_schema_and_restores_service_specific_tags():
 
 
 def test_env_update_helper_is_atomic_and_preserves_existing_values(tmp_path):
-    import os
-    import stat
-
     helper = ROOT / "infrastructure/docker/update-env-values.py"
     env_file = tmp_path / ".env"
     env_file.write_text("A=old\nKEEP=value\n", encoding="utf-8")
