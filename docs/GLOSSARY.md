@@ -12,6 +12,7 @@ Terms are listed alphabetically and should be used consistently in code, UI and 
 - **Free-tier attestation:** Credential owner’s declaration about a provider account. Paid-tier upgrades can invalidate it.
 - **Gateway:** Private LiteLLM service forwarding inference with the authenticated user's credential to approved provider endpoints.
 - **GHCR (GitHub Container Registry):** Private registry for versioned NOVA AI container images.
+- **Existing-install upgrade:** A controlled release update for the already-running NOVA Compose project. It preserves PostgreSQL, Redis, ingress and shared-host services.
 - **Inference:** Processing a prompt with a remote AI model and returning generated output.
 - **Model catalog:** Provider models discovered and verified for a particular user's credential.
 - **Model verification probe:** A bounded, explicit inference request using the selected user's provider credential to prove that a model can return a usable response.
