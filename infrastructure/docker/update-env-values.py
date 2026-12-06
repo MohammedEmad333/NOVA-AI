@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 import os
+import pathlib
 import re
 import stat
 import sys
 import tempfile
-from pathlib import Path
 
 
 KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -18,14 +18,13 @@ def main() -> int:
     if len(sys.argv) < 3:
         raise SystemExit("usage: update-env-values.py ENV_FILE KEY=VALUE [...]")
 
-    path = Path(sys.argv[1])
+    path = pathlib.Path(sys.argv[1])
     updates: dict[str, str] = {}
     for item in sys.argv[2:]:
         key, separator, value = item.partition("=")
         if not separator or not KEY_PATTERN.fullmatch(key):
             raise SystemExit("invalid environment key/value argument")
-        if "
-" in value or "" in value:
+        if "\n" in value or "\r" in value:
             raise SystemExit("environment values must be single-line")
         if key in updates:
             raise SystemExit(f"duplicate update requested for {key}")
@@ -40,30 +39,22 @@ def main() -> int:
     output: list[str] = []
 
     for line in lines:
-        content = line.rstrip("
-")
+        content = line.rstrip("\r\n")
         key, separator, _ = content.partition("=")
         if separator and key in updates:
             if key in seen:
                 raise SystemExit(f"duplicate existing environment key: {key}")
             seen.add(key)
-            newline = "
-" if line.endswith("
-") else "
-" if line.endswith("
-") else ""
+            newline = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
             output.append(f"{key}={updates[key]}{newline}")
         else:
             output.append(line)
 
     for key, value in updates.items():
         if key not in seen:
-            if output and not output[-1].endswith(("
-", "")):
-                output[-1] += "
-"
-            output.append(f"{key}={value}
-")
+            if output and not output[-1].endswith(("\n", "\r")):
+                output[-1] += "\n"
+            output.append(f"{key}={value}\n")
 
     fd, temporary_name = tempfile.mkstemp(prefix=".nova-env-", dir=path.parent)
     try:
