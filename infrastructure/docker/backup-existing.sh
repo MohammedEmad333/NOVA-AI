@@ -94,7 +94,7 @@ printf '\n' >/dev/tty
 printf '%s\n' "$verify_passphrase" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "$work/verified.tar.gz" "$output"
 mkdir "$work/verified"
 tar -xzf "$work/verified.tar.gz" -C "$work/verified"
-pg_restore --list "$work/verified/nova.dump" > /dev/null
+docker exec -i "$DB_CONTAINER" pg_restore --list < "$work/verified/nova.dump" > /dev/null
 test -s "$work/verified/globals.sql"
 test -s "$work/verified/nova-ai.env"
 test -s "$work/verified/compose.yaml"

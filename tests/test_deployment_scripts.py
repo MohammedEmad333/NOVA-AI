@@ -17,7 +17,7 @@ def test_backup_is_fresh_encrypted_and_validated():
     source = BACKUP.read_text()
     assert "pg_dump -U nova -d nova -Fc" in source
     assert "pg_dumpall -U nova --globals-only" in source
-    assert "pg_restore --list <" in source
+    assert "docker exec -i \"$DB_CONTAINER\" pg_restore --list <" in source
     assert "--cipher-algo AES256" in source
     assert "--decrypt" in source
     assert "BACKUP_VERIFY=PASS" in source
