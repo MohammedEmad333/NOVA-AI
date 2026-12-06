@@ -16,9 +16,20 @@ GATEWAY_DIGEST=sha256:6ac687a9c5904895f521fbbc076e82971a0c36bd5fbc33cfe7afc99bd1
 WEB_DIGEST=sha256:d29b7e8f7c3783593a36fbbd9b4c2c9b142054366d0169587492141248dd3e75
 STATE_DIR=/var/backups/nova-ai-upgrades
 DOCKER_CONFIG_DIR=
+VERIFY_DIR=
+BACKUP_PASSPHRASE=
 STATE_FILE=
 
 die() { echo "STOP: $*" >&2; exit 1; }
+cleanup() {
+  unset BACKUP_PASSPHRASE 2>/dev/null || true
+  if [[ -n "$VERIFY_DIR" && -d "$VERIFY_DIR" ]]; then rm -rf -- "$VERIFY_DIR"; fi
+  if [[ -n "$DOCKER_CONFIG_DIR" && -d "$DOCKER_CONFIG_DIR" ]]; then
+    docker --config "$DOCKER_CONFIG_DIR" logout ghcr.io >/dev/null 2>&1 || true
+    rm -rf -- "$DOCKER_CONFIG_DIR"
+  fi
+}
+trap cleanup EXIT
 log() { printf '\n===== %s =====\n' "$*"; }
 container_id() {
   local service=$1 id
@@ -69,13 +80,13 @@ check_image() {
 [[ -d "$REPO_DIR/.git" ]] || die "Repository checkout is missing"
 cd "$REPO_DIR"
 
-origin=$(git remote get-url origin)
+origin=$(sudo -u ubuntu -H git -C "$REPO_DIR" remote get-url origin)
 [[ "$origin" == "https://github.com/MohammedEmad333/NOVA-AI.git" || "$origin" == "git@github.com:MohammedEmad333/NOVA-AI.git" ]] || die "Unexpected Git origin"
-[[ "$(git branch --show-current)" == main ]] || die "Checkout main first"
-[[ -z "$(git status --porcelain)" ]] || die "Working tree is not clean"
-git fetch --quiet origin main
-[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || die "Checkout is not the latest origin/main"
-git merge-base --is-ancestor "$TARGET_SHA" HEAD || die "Approved application release is not an ancestor of main"
+[[ "$(sudo -u ubuntu -H git -C "$REPO_DIR" branch --show-current)" == main ]] || die "Checkout main first"
+[[ -z "$(sudo -u ubuntu -H git -C "$REPO_DIR" status --porcelain)" ]] || die "Working tree is not clean"
+sudo -u ubuntu -H git -C "$REPO_DIR" fetch --quiet origin main
+[[ "$(sudo -u ubuntu -H git -C "$REPO_DIR" rev-parse HEAD)" == "$(sudo -u ubuntu -H git -C "$REPO_DIR" rev-parse origin/main)" ]] || die "Checkout is not the latest origin/main"
+sudo -u ubuntu -H git -C "$REPO_DIR" merge-base --is-ancestor "$TARGET_SHA" HEAD || die "Approved application release is not an ancestor of main"
 grep -Fq "$TARGET_SHA" infrastructure/docker/start.sh || die "Reviewed release pin is missing"
 
 [[ -r "$ENV_FILE" ]] || die "Protected production env file is missing"
@@ -137,6 +148,29 @@ case "$db_revision" in
   *) die "Unexpected database revision: $db_revision" ;;
 esac
 
+log "DECRYPT AND VERIFY THE FRESH BACKUP"
+VERIFY_DIR=$(mktemp -d /run/nova-ai-backup-verify.XXXXXX)
+chmod 0700 "$VERIFY_DIR"
+echo "Enter the GPG passphrase for the fresh backup. It will not be logged."
+IFS= read -r -s -p "Backup passphrase: " BACKUP_PASSPHRASE </dev/tty
+printf '\n' >/dev/tty
+printf '%s\n' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "$VERIFY_DIR/backup.tar.gz" "$BACKUP_FILE"
+unset BACKUP_PASSPHRASE
+tar -tzf "$VERIFY_DIR/backup.tar.gz" > "$VERIFY_DIR/archive.list"
+for member in nova.dump globals.sql nova-ai.env compose.yaml compose.production.yaml update-env-values.py backup-existing.sh upgrade-existing.sh rollback-existing.sh metadata.txt; do
+  grep -Fx "$member" "$VERIFY_DIR/archive.list" >/dev/null || die "Required backup member is missing: $member"
+done
+mkdir "$VERIFY_DIR/extracted"
+tar --no-same-owner --no-same-permissions -xzf "$VERIFY_DIR/backup.tar.gz" -C "$VERIFY_DIR/extracted"
+grep -Fx "DATABASE_REVISION=$db_revision" "$VERIFY_DIR/extracted/metadata.txt" >/dev/null || die "Backup database revision differs from live database"
+cmp -s "$VERIFY_DIR/extracted/nova-ai.env" "$ENV_FILE" || die "Production environment changed after backup"
+cmp -s "$VERIFY_DIR/extracted/compose.yaml" "$REPO_DIR/compose.yaml" || die "Backup Compose configuration mismatch"
+cmp -s "$VERIFY_DIR/extracted/compose.production.yaml" "$REPO_DIR/compose.production.yaml" || die "Backup production Compose mismatch"
+cmp -s "$VERIFY_DIR/extracted/update-env-values.py" "$REPO_DIR/infrastructure/docker/update-env-values.py" || die "Backup dotenv helper mismatch"
+docker exec -i "$db_id" pg_restore --list < "$VERIFY_DIR/extracted/nova.dump" > /dev/null
+rm -rf -- "$VERIFY_DIR"
+VERIFY_DIR=
+
 root_free=$(df -Pk / | awk 'NR==2 {print $4}')
 docker_root=$(docker info --format '{{.DockerRootDir}}')
 docker_free=$(df -Pk "$docker_root" | awk 'NR==2 {print $4}')
@@ -151,12 +185,13 @@ docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' "$db_id
 log "SAVE EXACT PRE-UPGRADE STATE"
 install -d -o root -g root -m 0700 "$STATE_DIR"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-STATE_FILE="$STATE_DIR/$stamp.env"
+STATE_FILE=$(mktemp --suffix=.env "$STATE_DIR/$stamp.XXXXXX")
 api_image=$(service_image api)
 web_image=$(service_image web)
 gateway_image=$(service_image gateway)
 discovery_image=$(service_image discovery)
 mail_image=$(service_image mail)
+migrate_image=$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["migrate"]["image"])')
 {
   printf 'PREVIOUS_TAG=%s\n' "$previous_tag"
   printf 'API_IMAGE=%s\n' "$api_image"
@@ -164,6 +199,7 @@ mail_image=$(service_image mail)
   printf 'GATEWAY_IMAGE=%s\n' "$gateway_image"
   printf 'DISCOVERY_IMAGE=%s\n' "$discovery_image"
   printf 'MAIL_IMAGE=%s\n' "$mail_image"
+  printf 'MIGRATE_IMAGE=%s\n' "$migrate_image"
   printf 'DB_CONTAINER_ID=%s\n' "$db_id"
   printf 'REDIS_CONTAINER_ID=%s\n' "$redis_id"
   printf 'INGRESS_CONTAINER_ID=%s\n' "$ingress_id"
@@ -186,13 +222,6 @@ done
 
 DOCKER_CONFIG_DIR=$(mktemp -d /run/nova-ai-docker.XXXXXX)
 chmod 0700 "$DOCKER_CONFIG_DIR"
-cleanup() {
-  if [[ -n "$DOCKER_CONFIG_DIR" && -d "$DOCKER_CONFIG_DIR" ]]; then
-    docker --config "$DOCKER_CONFIG_DIR" logout ghcr.io >/dev/null 2>&1 || true
-    rm -rf -- "$DOCKER_CONFIG_DIR"
-  fi
-}
-trap cleanup EXIT
 trap 'rc=$?; echo "FAILED at line $LINENO (exit $rc). No database downgrade or global Docker action was run. Inspect NOVA only. Rollback state: ${STATE_FILE:-not-created}" >&2; exit "$rc"' ERR
 
 sudo -u ubuntu -H gh auth token --hostname github.com |
@@ -205,20 +234,22 @@ check_image ghcr.io/mohammedemad333/nova-ai-api "$API_DIGEST"
 check_image ghcr.io/mohammedemad333/nova-ai-gateway "$GATEWAY_DIGEST"
 check_image ghcr.io/mohammedemad333/nova-ai-web "$WEB_DIGEST"
 
-log "PIN THE APPROVED RELEASE IN THE PROTECTED ENV FILE"
-set_image_tags "$TARGET_SHA"
-"${compose[@]}" config -q
+env NOVA_IMAGE_TAG="$TARGET_SHA" NOVA_API_IMAGE_TAG="$TARGET_SHA" NOVA_MIGRATE_IMAGE_TAG="$TARGET_SHA" NOVA_DISCOVERY_IMAGE_TAG="$TARGET_SHA" NOVA_MAIL_IMAGE_TAG="$TARGET_SHA" NOVA_GATEWAY_IMAGE_TAG="$TARGET_SHA" NOVA_WEB_IMAGE_TAG="$TARGET_SHA" "${compose[@]}" config -q
 
 log "APPLY ADDITIVE DATABASE MIGRATIONS"
 db_revision=$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
 if [[ "$db_revision" != 0005 ]]; then
-  DOCKER_CONFIG="$DOCKER_CONFIG_DIR" "${compose[@]}" run --rm --no-deps --pull never migrate alembic upgrade head
+  env DOCKER_CONFIG="$DOCKER_CONFIG_DIR" NOVA_IMAGE_TAG="$TARGET_SHA" NOVA_MIGRATE_IMAGE_TAG="$TARGET_SHA" "${compose[@]}" run --rm --no-deps --pull never migrate alembic upgrade head
 fi
 db_revision=$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
 [[ "$db_revision" == 0005 ]] || die "Database migration did not reach 0005"
 columns=$(docker exec "$db_id" psql -U nova -d nova -Atc "SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema='public' AND ((table_name='credentials' AND column_name='free_tier_confirmed') OR (table_name='messages' AND column_name IN ('provider','model'))) ORDER BY 1")
 expected_columns=$(printf '%s\n' credentials.free_tier_confirmed messages.model messages.provider)
 [[ "$columns" == "$expected_columns" ]] || die "Expected migration columns are missing"
+
+log "PIN THE APPROVED RELEASE IN THE PROTECTED ENV FILE"
+set_image_tags "$TARGET_SHA"
+"${compose[@]}" config -q
 
 log "UPDATE ONLY NOVA APPLICATION SERVICES"
 DOCKER_CONFIG="$DOCKER_CONFIG_DIR" "${compose[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 180 gateway

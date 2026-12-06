@@ -29,15 +29,16 @@ WEB_IMAGE=$(value WEB_IMAGE)
 GATEWAY_IMAGE=$(value GATEWAY_IMAGE)
 DISCOVERY_IMAGE=$(value DISCOVERY_IMAGE)
 MAIL_IMAGE=$(value MAIL_IMAGE)
+MIGRATE_IMAGE=$(value MIGRATE_IMAGE)
 DB_CONTAINER_ID=$(value DB_CONTAINER_ID)
 REDIS_CONTAINER_ID=$(value REDIS_CONTAINER_ID)
 INGRESS_CONTAINER_ID=$(value INGRESS_CONTAINER_ID)
 CADDY_CONTAINER_ID=$(value CADDY_CONTAINER_ID)
 
 valid_image() {
-  [[ "$1" =~ ^ghcr\\.io/mohammedemad333/nova-ai-(api|web|gateway):[0-9a-f]{40}$ ]]
+  [[ "$1" =~ ^ghcr[.]io/mohammedemad333/nova-ai-(api|web|gateway):[0-9a-f]{40}$ ]]
 }
-for image in "$API_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$DISCOVERY_IMAGE" "$MAIL_IMAGE"; do
+for image in "$API_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$DISCOVERY_IMAGE" "$MAIL_IMAGE" "$MIGRATE_IMAGE" "$MIGRATE_IMAGE"; do
   valid_image "$image" || die "Invalid image reference in rollback state"
   docker image inspect "$image" >/dev/null || die "Required rollback image is not present locally: $image"
 done
@@ -58,7 +59,7 @@ compose=(docker compose -p nova-ai --env-file "$ENV_FILE" -f compose.yaml -f com
 set_env_values \
   "NOVA_IMAGE_TAG=$PREVIOUS_TAG" \
   "NOVA_API_IMAGE_TAG=${API_IMAGE##*:}" \
-  "NOVA_MIGRATE_IMAGE_TAG=$PREVIOUS_TAG" \
+  "NOVA_MIGRATE_IMAGE_TAG=${MIGRATE_IMAGE##*:}" \
   "NOVA_DISCOVERY_IMAGE_TAG=${DISCOVERY_IMAGE##*:}" \
   "NOVA_MAIL_IMAGE_TAG=${MAIL_IMAGE##*:}" \
   "NOVA_GATEWAY_IMAGE_TAG=${GATEWAY_IMAGE##*:}" \
@@ -71,7 +72,7 @@ import sys
 
 config = json.load(sys.stdin)
 expected = dict(zip(
-    ("api", "web", "gateway", "discovery", "mail"),
+    ("api", "web", "gateway", "discovery", "mail", "migrate"),
     sys.argv[1:],
     strict=True,
 ))

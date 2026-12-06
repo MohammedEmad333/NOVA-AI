@@ -35,6 +35,10 @@ def test_upgrade_requires_fresh_offhost_verified_backup_and_is_scoped():
     assert "BACKUP VERIFIED OFF-HOST" in source
     assert "sha256sum --check" in source
     assert "gpg --list-packets" in source
+    assert "gpg --decrypt" in source
+    assert "pg_restore --list <" in source
+    assert "cmp -s" in source
+    assert "MIGRATE_IMAGE=%s" in source
     assert "alembic upgrade head" in source
     assert "--no-deps --no-build" in source
     assert "config --services" in source
@@ -53,6 +57,8 @@ def test_rollback_keeps_database_schema_and_restores_service_specific_tags():
     assert "DATABASE_REVISION=$revision (not downgraded)" in source
     assert "NOVA_DISCOVERY_IMAGE_TAG" in source
     assert "NOVA_MAIL_IMAGE_TAG" in source
+    assert "MIGRATE_IMAGE" in source
+    assert "ghcr[.]io" in source
     assert "alembic downgrade" not in source
     assert "docker compose down" not in source
     assert "docker system prune" not in source
