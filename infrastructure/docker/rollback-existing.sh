@@ -9,7 +9,7 @@ STATE_FILE=${1:-}
 die() { echo "STOP: $*" >&2; exit 1; }
 
 [[ "$EUID" -eq 0 ]] || die "Run with sudo: sudo bash infrastructure/docker/rollback-existing.sh /var/backups/nova-ai-upgrades/<state>.env"
-[[ -n "$STATE_FILE" && -f "$STATE_FILE" ]] || die "Supply the root-owned pre-upgrade state file"
+[[ -n "$STATE_FILE" && ! -L "$STATE_FILE" && -f "$STATE_FILE" ]] || die "Supply the root-owned pre-upgrade state file"
 [[ "$(stat -c '%U:%G:%a' "$STATE_FILE")" == "root:root:600" ]] || die "State file must be root:root mode 0600"
 [[ "$(stat -c '%U:%G:%a' "$ENV_FILE")" == "root:root:600" ]] || die "Production env file must be root:root mode 0600"
 
@@ -38,7 +38,7 @@ CADDY_CONTAINER_ID=$(value CADDY_CONTAINER_ID)
 valid_image() {
   [[ "$1" =~ ^ghcr[.]io/mohammedemad333/nova-ai-(api|web|gateway):[0-9a-f]{40}$ ]]
 }
-for image in "$API_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$DISCOVERY_IMAGE" "$MAIL_IMAGE" "$MIGRATE_IMAGE" "$MIGRATE_IMAGE"; do
+for image in "$API_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$DISCOVERY_IMAGE" "$MAIL_IMAGE" "$MIGRATE_IMAGE"; do
   valid_image "$image" || die "Invalid image reference in rollback state"
   docker image inspect "$image" >/dev/null || die "Required rollback image is not present locally: $image"
 done
@@ -80,7 +80,7 @@ for name, image in expected.items():
     actual = config["services"][name]["image"]
     if actual != image:
         raise SystemExit(f"rollback image mismatch for {name}: {actual}")
-' "$API_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$DISCOVERY_IMAGE" "$MAIL_IMAGE"
+' "$API_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$DISCOVERY_IMAGE" "$MAIL_IMAGE" "$MIGRATE_IMAGE"
 
 echo "Rolling back application containers only. Database schema remains at revision $revision."
 "${compose[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 180 gateway
