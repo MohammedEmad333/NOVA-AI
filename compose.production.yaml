@@ -14,20 +14,20 @@ services:
     cpus: 0.03
 
   migrate:
-    image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
+    image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_MIGRATE_IMAGE_TAG:-${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}}
     build: !reset null
     pull_policy: always
     cpus: 0.05
 
   gateway:
-    image: ghcr.io/mohammedemad333/nova-ai-gateway:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
+    image: ghcr.io/mohammedemad333/nova-ai-gateway:${NOVA_GATEWAY_IMAGE_TAG:-${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}}
     build: !reset null
     pull_policy: always
     restart: unless-stopped
     cpus: 0.15
 
   api:
-    image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
+    image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_API_IMAGE_TAG:-${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}}
     build: !reset null
     pull_policy: always
     restart: unless-stopped
@@ -38,21 +38,21 @@ services:
     cpus: 0.05
 
   discovery:
-    image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
+    image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_DISCOVERY_IMAGE_TAG:-${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}}
     build: !reset null
     pull_policy: always
     restart: unless-stopped
     cpus: 0.04
 
   mail:
-    image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
+    image: ghcr.io/mohammedemad333/nova-ai-api:${NOVA_MAIL_IMAGE_TAG:-${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}}
     build: !reset null
     pull_policy: always
     restart: unless-stopped
     cpus: 0.03
 
   web:
-    image: ghcr.io/mohammedemad333/nova-ai-web:${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}
+    image: ghcr.io/mohammedemad333/nova-ai-web:${NOVA_WEB_IMAGE_TAG:-${NOVA_IMAGE_TAG:?set NOVA_IMAGE_TAG}}
     build: !reset null
     pull_policy: always
     restart: unless-stopped

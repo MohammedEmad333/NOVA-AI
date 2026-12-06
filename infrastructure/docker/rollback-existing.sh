@@ -19,6 +19,22 @@ value() {
   [[ "$count" == 1 ]] || die "Missing or duplicate state key: $key"
   sed -n "s/^$key=//p" "$STATE_FILE"
 }
+set_env_value() {
+  local key=$1 value=$2 tmp count
+  count=$(grep -c "^$key=" "$ENV_FILE" || true)
+  (( count <= 1 )) || die "Duplicate $key entries in protected env file"
+  tmp=$(mktemp /etc/nova-ai/.env.rollback.XXXXXX)
+  if (( count == 1 )); then
+    sed "s|^$key=.*|$key=$value|" "$ENV_FILE" > "$tmp"
+  else
+    cat "$ENV_FILE" > "$tmp"
+    printf '\\n%s=%s\\n' "$key" "$value" >> "$tmp"
+  fi
+  chown root:root "$tmp"
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$ENV_FILE"
+}
+
 PREVIOUS_TAG=$(value PREVIOUS_TAG)
 API_IMAGE=$(value API_IMAGE)
 WEB_IMAGE=$(value WEB_IMAGE)
@@ -31,7 +47,7 @@ INGRESS_CONTAINER_ID=$(value INGRESS_CONTAINER_ID)
 CADDY_CONTAINER_ID=$(value CADDY_CONTAINER_ID)
 
 valid_image() {
-  [[ "$1" =~ ^ghcr\.io/mohammedemad333/nova-ai-(api|web|gateway):[0-9a-f]{40}$ ]]
+  [[ "$1" =~ ^ghcr\\.io/mohammedemad333/nova-ai-(api|web|gateway):[0-9a-f]{40}$ ]]
 }
 for image in "$API_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$DISCOVERY_IMAGE" "$MAIL_IMAGE"; do
   valid_image "$image" || die "Invalid image reference in rollback state"
@@ -50,38 +66,31 @@ revision=$(docker exec nova-ai-db-1 psql -U nova -d nova -Atc 'SELECT version_nu
 
 cd "$REPO_DIR"
 compose=(docker compose -p nova-ai --env-file "$ENV_FILE" -f compose.yaml -f compose.production.yaml)
-tmp=$(mktemp -d /run/nova-ai-rollback.XXXXXX)
-chmod 0700 "$tmp"
-cleanup() { rm -rf -- "$tmp"; }
-trap cleanup EXIT
 
-cat > "$tmp/rollback.compose.yaml" <<EOF
-services:
-  api:
-    image: $API_IMAGE
-  migrate:
-    image: $API_IMAGE
-  web:
-    image: $WEB_IMAGE
-  gateway:
-    image: $GATEWAY_IMAGE
-  discovery:
-    image: $DISCOVERY_IMAGE
-  mail:
-    image: $MAIL_IMAGE
-EOF
-chmod 0600 "$tmp/rollback.compose.yaml"
+set_env_value NOVA_IMAGE_TAG "$PREVIOUS_TAG"
+set_env_value NOVA_API_IMAGE_TAG "${API_IMAGE##*:}"
+set_env_value NOVA_MIGRATE_IMAGE_TAG "$PREVIOUS_TAG"
+set_env_value NOVA_DISCOVERY_IMAGE_TAG "${DISCOVERY_IMAGE##*:}"
+set_env_value NOVA_MAIL_IMAGE_TAG "${MAIL_IMAGE##*:}"
+set_env_value NOVA_GATEWAY_IMAGE_TAG "${GATEWAY_IMAGE##*:}"
+set_env_value NOVA_WEB_IMAGE_TAG "${WEB_IMAGE##*:}"
 
-count=$(grep -c '^NOVA_IMAGE_TAG=' "$ENV_FILE" || true)
-[[ "$count" == 1 ]] || die "Expected exactly one NOVA_IMAGE_TAG"
-env_tmp=$(mktemp /etc/nova-ai/.env.rollback.XXXXXX)
-sed "s/^NOVA_IMAGE_TAG=.*/NOVA_IMAGE_TAG=$PREVIOUS_TAG/" "$ENV_FILE" > "$env_tmp"
-chown root:root "$env_tmp"
-chmod 0600 "$env_tmp"
-mv -f "$env_tmp" "$ENV_FILE"
-
-compose=(docker compose -p nova-ai --env-file "$ENV_FILE" -f compose.yaml -f compose.production.yaml -f "$tmp/rollback.compose.yaml")
 "${compose[@]}" config -q
+"${compose[@]}" config --format json | python3 -c '
+import json
+import sys
+
+config = json.load(sys.stdin)
+expected = dict(zip(
+    ("api", "web", "gateway", "discovery", "mail"),
+    sys.argv[1:],
+    strict=True,
+))
+for name, image in expected.items():
+    actual = config["services"][name]["image"]
+    if actual != image:
+        raise SystemExit(f"rollback image mismatch for {name}: {actual}")
+' "$API_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$DISCOVERY_IMAGE" "$MAIL_IMAGE"
 
 echo "Rolling back application containers only. Database schema remains at revision $revision."
 "${compose[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 180 gateway
@@ -94,6 +103,15 @@ echo "Rolling back application containers only. Database schema remains at revis
 [[ "$(docker inspect --format '{{.Id}}' nova-ai-redis-1)" == "$REDIS_CONTAINER_ID" ]] || die "Redis container changed during rollback"
 [[ "$(docker inspect --format '{{.Id}}' nova-ai-ingress-1)" == "$INGRESS_CONTAINER_ID" ]] || die "Ingress container changed during rollback"
 [[ "$(docker inspect --format '{{.Id}}' caddy)" == "$CADDY_CONTAINER_ID" ]] || die "Caddy container changed during rollback"
+
+for service in api discovery mail gateway web; do
+  [[ "$(docker inspect --format '{{.State.Running}}' "nova-ai-$service-1")" == true ]] || die "Rollback service is not running: $service"
+done
+[[ "$(docker inspect --format '{{.State.Health.Status}}' nova-ai-db-1)" == healthy ]] || die "PostgreSQL is unhealthy after rollback"
+[[ "$(docker inspect --format '{{.State.Health.Status}}' nova-ai-redis-1)" == healthy ]] || die "Redis is unhealthy after rollback"
+[[ "$(docker inspect --format '{{.State.Health.Status}}' nova-ai-api-1)" == healthy ]] || die "API is unhealthy after rollback"
+[[ "$(docker inspect --format '{{.State.Health.Status}}' nova-ai-web-1)" == healthy ]] || die "Web is unhealthy after rollback"
+[[ "$(docker inspect --format '{{.State.Health.Status}}' nova-ai-gateway-1)" == healthy ]] || die "Gateway is unhealthy after rollback"
 
 curl --fail --silent --show-error http://127.0.0.1:8201/api/health/ready >/dev/null
 curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8200/

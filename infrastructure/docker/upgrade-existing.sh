@@ -8,8 +8,9 @@ ENV_FILE=/etc/nova-ai/.env
 TARGET_SHA=18d747b26b8f3482635c6812d196a6c6fce96cf1
 PREVIOUS_API_SHA=cc16314dcd5c571fbffd42a6028be782ffb7b78c
 PREVIOUS_OLD_SHA=d74e10666fe5601255110c6ed21448cbe4da2ac1
-BACKUP_FILE=/home/ubuntu/nova-ai-backups/nova-ai-pre-pr7-20261204T200549Z.tar.gz.gpg
-BACKUP_SHA=bc17187d5e938866b0fac3e080fc31183607c93128d9a915d571b1a2fb6c007a
+BACKUP_DIR=/home/ubuntu/nova-ai-backups
+BACKUP_FILE=${NOVA_BACKUP_FILE:-}
+BACKUP_SHA=${NOVA_BACKUP_SHA256:-}
 API_DIGEST=sha256:9b7006aa4defae41bcce156a741c13dc0689f46585253180621225e9cf44ca9c
 GATEWAY_DIGEST=sha256:6ac687a9c5904895f521fbbc076e82971a0c36bd5fbc33cfe7afc99bd16bb74a
 WEB_DIGEST=sha256:d29b7e8f7c3783593a36fbbd9b4c2c9b142054366d0169587492141248dd3e75
@@ -41,15 +42,26 @@ assert_same_container() {
   after=$(docker inspect --format '{{.Id}}' "$name")
   [[ "$before" == "$after" ]] || die "Protected container changed unexpectedly: $name"
 }
-replace_env_tag() {
-  local tag=$1 tmp count
-  count=$(grep -c '^NOVA_IMAGE_TAG=' "$ENV_FILE" || true)
-  [[ "$count" == 1 ]] || die "Expected exactly one NOVA_IMAGE_TAG in protected env file"
+set_env_value() {
+  local key=$1 value=$2 tmp count
+  count=$(grep -c "^$key=" "$ENV_FILE" || true)
+  (( count <= 1 )) || die "Duplicate $key entries in protected env file"
   tmp=$(mktemp /etc/nova-ai/.env.upgrade.XXXXXX)
-  sed "s/^NOVA_IMAGE_TAG=.*/NOVA_IMAGE_TAG=$tag/" "$ENV_FILE" > "$tmp"
+  if (( count == 1 )); then
+    sed "s|^$key=.*|$key=$value|" "$ENV_FILE" > "$tmp"
+  else
+    cat "$ENV_FILE" > "$tmp"
+    printf '\\n%s=%s\\n' "$key" "$value" >> "$tmp"
+  fi
   chown root:root "$tmp"
   chmod 0600 "$tmp"
   mv -f "$tmp" "$ENV_FILE"
+}
+set_image_tags() {
+  local tag=$1 key
+  for key in NOVA_IMAGE_TAG NOVA_API_IMAGE_TAG NOVA_MIGRATE_IMAGE_TAG NOVA_DISCOVERY_IMAGE_TAG NOVA_MAIL_IMAGE_TAG NOVA_GATEWAY_IMAGE_TAG NOVA_WEB_IMAGE_TAG; do
+    set_env_value "$key" "$tag"
+  done
 }
 check_image() {
   local image=$1 digest=$2
@@ -75,7 +87,14 @@ grep -Fq "$TARGET_SHA" infrastructure/docker/start.sh || die "Reviewed release p
 
 [[ -r "$ENV_FILE" ]] || die "Protected production env file is missing"
 [[ "$(stat -c '%U:%G:%a' "$ENV_FILE")" == "root:root:600" ]] || die "Production env file must be root:root mode 0600"
-[[ -s "$BACKUP_FILE" ]] || die "Verified encrypted backup is missing"
+[[ -n "$BACKUP_FILE" ]] || die "Set NOVA_BACKUP_FILE to the fresh encrypted backup path"
+[[ "$BACKUP_SHA" =~ ^[0-9a-f]{64}$ ]] || die "Set NOVA_BACKUP_SHA256 to the 64-character backup checksum"
+[[ ! -L "$BACKUP_FILE" && -f "$BACKUP_FILE" && -s "$BACKUP_FILE" ]] || die "Backup must be a regular non-symlink file"
+BACKUP_FILE=$(realpath -e "$BACKUP_FILE")
+[[ "$BACKUP_FILE" == "$BACKUP_DIR/"* ]] || die "Backup must be stored under $BACKUP_DIR"
+[[ "$(stat -c '%U:%G:%a' "$BACKUP_FILE")" == "ubuntu:ubuntu:600" ]] || die "Backup file must be ubuntu:ubuntu mode 0600"
+backup_age=$(( $(date +%s) - $(stat -c %Y "$BACKUP_FILE") ))
+(( backup_age >= 0 && backup_age <= 86400 )) || die "Backup is older than 24 hours; create a fresh backup immediately before upgrade"
 printf '%s  %s\n' "$BACKUP_SHA" "$BACKUP_FILE" | sha256sum --check --status || die "Encrypted backup checksum mismatch"
 gpg --list-packets "$BACKUP_FILE" >/dev/null 2>&1 || die "Backup is not a readable GPG packet"
 
@@ -194,7 +213,7 @@ check_image ghcr.io/mohammedemad333/nova-ai-gateway "$GATEWAY_DIGEST"
 check_image ghcr.io/mohammedemad333/nova-ai-web "$WEB_DIGEST"
 
 log "PIN THE APPROVED RELEASE IN THE PROTECTED ENV FILE"
-replace_env_tag "$TARGET_SHA"
+set_image_tags "$TARGET_SHA"
 "${compose[@]}" config -q
 
 log "APPLY ADDITIVE DATABASE MIGRATIONS"

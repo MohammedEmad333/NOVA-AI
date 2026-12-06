@@ -95,7 +95,16 @@ All three images were verified as `linux/arm64`, matched the release revision la
 
 ## 5B. Upgrade an existing production installation
 
-Do not use the fresh-install `preflight.sh` or `start.sh` on a host that already runs the NOVA Compose project. The dedicated `infrastructure/docker/upgrade-existing.sh` is for the existing Yalla installation only. It verifies the encrypted backup checksum, asks for confirmation that the downloaded off-host copy was checked, validates the Compose project and service ownership, PostgreSQL volume, healthy database and Redis, available resources, current image revisions, private GHCR access, and the exact ARM64 image digests for release `18d747b26b8f3482635c6812d196a6c6fce96cf1`.
+Do not use the fresh-install `preflight.sh` or `start.sh` on a host that already runs the NOVA Compose project. The dedicated `infrastructure/docker/backup-existing.sh` and `upgrade-existing.sh` scripts are for the existing Yalla installation only.
+
+Create a fresh encrypted backup immediately before the upgrade. The older pre-PR7 backup is retained for recovery but is not accepted by the upgrade script because it may not contain the latest production writes:
+
+~~~sh
+cd /home/ubuntu/NOVA-AI
+sudo bash infrastructure/docker/backup-existing.sh
+~~~
+
+Download the resulting `.tar.gz.gpg` file off-host. Verify its SHA-256 on the device that holds the downloaded copy. Store the GPG passphrase in Bitwarden. Do not paste the passphrase or backup contents into chat. Keep the new backup on the server and the off-host copy until release acceptance is complete.
 
 After the upgrade-script PR is reviewed and merged, update the server checkout without restarting containers:
 
@@ -107,15 +116,25 @@ git checkout main
 git pull --ff-only origin main
 ~~~
 
-Then run:
+Run the upgrade using the exact fresh backup path and SHA-256 printed by the backup script:
 
 ~~~sh
-sudo bash infrastructure/docker/upgrade-existing.sh
+sudo env NOVA_BACKUP_FILE=/home/ubuntu/nova-ai-backups/<fresh-backup-filename>.tar.gz.gpg NOVA_BACKUP_SHA256=<64-character-sha256> bash infrastructure/docker/upgrade-existing.sh
 ~~~
 
-The script saves the previous per-service image references and protected container IDs under `/var/backups/nova-ai-upgrades/`, pulls only NOVA application images, applies additive migrations through 0005, then updates Gateway, Discovery, API, Mail and Web sequentially. It uses `--no-deps` and verifies PostgreSQL, Redis, NOVA ingress and host Caddy retain their original container IDs. It does not invoke fresh-install preflight, change DNS/Caddy, restart the database/cache/ingress, prune resources, or touch unrelated Compose projects.
+The upgrade script rejects backups older than 24 hours, verifies the file checksum and GPG packet, and asks for an explicit confirmation that the downloaded off-host copy was checksum-verified. It validates the Compose project and service ownership, PostgreSQL volume, healthy database and Redis, available resources, current image revisions, private GHCR access, and exact ARM64 image digests for release `18d747b26b8f3482635c6812d196a6c6fce96cf1`.
 
-If application health fails after migration, `infrastructure/docker/rollback-existing.sh` restores the exact previous per-service application image references and previous image tag. It deliberately does not downgrade PostgreSQL. Keep the rollback state file and encrypted backup until acceptance is complete. If application-only rollback does not restore service, stop and prepare a separately reviewed database restore/cutover plan; never restore over the production volume or downgrade schema blindly.
+The script records the previous per-service image references and protected container IDs under `/var/backups/nova-ai-upgrades/`, pulls only NOVA application images, applies additive migrations through 0005, then updates Gateway, Discovery, API, Mail and Web sequentially. It uses `--no-deps` and verifies PostgreSQL, Redis, NOVA ingress and host Caddy retain their original container IDs. It does not invoke fresh-install preflight, change DNS/Caddy, restart the database/cache/ingress, prune resources, or touch unrelated Compose projects.
+
+Production Compose supports per-service image tags. This is required because the current installation has a mixed prior state (API/Web at one revision and Gateway/Discovery/Mail at another). The upgrade sets all service-specific tags to the approved release. The rollback restores each service's exact previous tag in the protected env file, so future Compose operations continue to resolve the same image set.
+
+If application health fails after migration, use the state file emitted by the upgrade script:
+
+~~~sh
+sudo bash infrastructure/docker/rollback-existing.sh /var/backups/nova-ai-upgrades/<timestamp>.env
+~~~
+
+Rollback restores the exact previous per-service application image references and previous image tag. It deliberately does not downgrade PostgreSQL. Keep the rollback state file and encrypted backup until acceptance is complete. If application-only rollback does not restore service, stop and prepare a separately reviewed database restore/cutover plan; never restore over the production volume or downgrade schema blindly.
 
 ## 6. First production startup
 
