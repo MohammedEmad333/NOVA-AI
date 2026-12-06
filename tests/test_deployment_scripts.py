@@ -1,10 +1,10 @@
 import os
-import pathlib
 import stat
 import subprocess
+from pathlib import Path
 
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1]
 BACKUP = ROOT / "infrastructure/docker/backup-existing.sh"
 UPGRADE = ROOT / "infrastructure/docker/upgrade-existing.sh"
 ROLLBACK = ROOT / "infrastructure/docker/rollback-existing.sh"
