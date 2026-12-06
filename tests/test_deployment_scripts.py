@@ -1,5 +1,5 @@
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,3 +54,39 @@ def test_rollback_keeps_database_schema_and_restores_service_specific_tags():
     assert "alembic downgrade" not in source
     assert "docker compose down" not in source
     assert "docker system prune" not in source
+
+
+def test_env_update_helper_is_atomic_and_preserves_existing_values(tmp_path):
+    import os
+    import stat
+
+    helper = ROOT / "infrastructure/docker/update-env-values.py"
+    env_file = tmp_path / ".env"
+    env_file.write_text("A=old\nKEEP=value\n", encoding="utf-8")
+    env_file.chmod(0o600)
+
+    subprocess.run(
+        ["python3", str(helper), str(env_file), "A=new", "B=added"],
+        check=True,
+    )
+
+    assert env_file.read_text(encoding="utf-8") == "A=new\nKEEP=value\nB=added\n"
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+    assert env_file.stat().st_uid == os.getuid()
+
+
+def test_env_update_helper_rejects_duplicate_keys_without_partial_write(tmp_path):
+    helper = ROOT / "infrastructure/docker/update-env-values.py"
+    env_file = tmp_path / ".env"
+    original = "A=first\nA=second\n"
+    env_file.write_text(original, encoding="utf-8")
+
+    result = subprocess.run(
+        ["python3", str(helper), str(env_file), "A=updated"],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "duplicate existing environment key" in result.stderr
+    assert env_file.read_text(encoding="utf-8") == original

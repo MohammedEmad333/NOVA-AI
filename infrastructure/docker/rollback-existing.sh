@@ -19,20 +19,8 @@ value() {
   [[ "$count" == 1 ]] || die "Missing or duplicate state key: $key"
   sed -n "s/^$key=//p" "$STATE_FILE"
 }
-set_env_value() {
-  local key=$1 value=$2 tmp count
-  count=$(grep -c "^$key=" "$ENV_FILE" || true)
-  (( count <= 1 )) || die "Duplicate $key entries in protected env file"
-  tmp=$(mktemp /etc/nova-ai/.env.rollback.XXXXXX)
-  if (( count == 1 )); then
-    sed "s|^$key=.*|$key=$value|" "$ENV_FILE" > "$tmp"
-  else
-    cat "$ENV_FILE" > "$tmp"
-    printf '\\n%s=%s\\n' "$key" "$value" >> "$tmp"
-  fi
-  chown root:root "$tmp"
-  chmod 0600 "$tmp"
-  mv -f "$tmp" "$ENV_FILE"
+set_env_values() {
+  python3 "$REPO_DIR/infrastructure/docker/update-env-values.py" "$ENV_FILE" "$@"
 }
 
 PREVIOUS_TAG=$(value PREVIOUS_TAG)
@@ -67,13 +55,14 @@ revision=$(docker exec nova-ai-db-1 psql -U nova -d nova -Atc 'SELECT version_nu
 cd "$REPO_DIR"
 compose=(docker compose -p nova-ai --env-file "$ENV_FILE" -f compose.yaml -f compose.production.yaml)
 
-set_env_value NOVA_IMAGE_TAG "$PREVIOUS_TAG"
-set_env_value NOVA_API_IMAGE_TAG "${API_IMAGE##*:}"
-set_env_value NOVA_MIGRATE_IMAGE_TAG "$PREVIOUS_TAG"
-set_env_value NOVA_DISCOVERY_IMAGE_TAG "${DISCOVERY_IMAGE##*:}"
-set_env_value NOVA_MAIL_IMAGE_TAG "${MAIL_IMAGE##*:}"
-set_env_value NOVA_GATEWAY_IMAGE_TAG "${GATEWAY_IMAGE##*:}"
-set_env_value NOVA_WEB_IMAGE_TAG "${WEB_IMAGE##*:}"
+set_env_values \
+  "NOVA_IMAGE_TAG=$PREVIOUS_TAG" \
+  "NOVA_API_IMAGE_TAG=${API_IMAGE##*:}" \
+  "NOVA_MIGRATE_IMAGE_TAG=$PREVIOUS_TAG" \
+  "NOVA_DISCOVERY_IMAGE_TAG=${DISCOVERY_IMAGE##*:}" \
+  "NOVA_MAIL_IMAGE_TAG=${MAIL_IMAGE##*:}" \
+  "NOVA_GATEWAY_IMAGE_TAG=${GATEWAY_IMAGE##*:}" \
+  "NOVA_WEB_IMAGE_TAG=${WEB_IMAGE##*:}"
 
 "${compose[@]}" config -q
 "${compose[@]}" config --format json | python3 -c '

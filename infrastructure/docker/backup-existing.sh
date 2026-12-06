@@ -58,6 +58,7 @@ echo "--- Capture protected recovery configuration ---"
 install -m 0600 "$ENV_FILE" "$work/nova-ai.env"
 install -m 0600 "$REPO_DIR/compose.yaml" "$work/compose.yaml"
 install -m 0600 "$REPO_DIR/compose.production.yaml" "$work/compose.production.yaml"
+install -m 0600 "$REPO_DIR/infrastructure/docker/update-env-values.py" "$work/update-env-values.py"
 {
   printf 'CREATED_UTC=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf 'REPOSITORY_REVISION=%s\n' "$(git -C "$REPO_DIR" rev-parse HEAD)"
@@ -70,7 +71,7 @@ install -m 0600 "$REPO_DIR/compose.production.yaml" "$work/compose.production.ya
 } > "$work/metadata.txt"
 chmod 0600 "$work/metadata.txt"
 
-tar -czf "$work/backup.tar.gz" -C "$work" nova.dump globals.sql nova-ai.env compose.yaml compose.production.yaml metadata.txt
+tar -czf "$work/backup.tar.gz" -C "$work" nova.dump globals.sql nova-ai.env compose.yaml compose.production.yaml update-env-values.py metadata.txt
 test -s "$work/backup.tar.gz"
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -99,6 +100,7 @@ test -s "$work/verified/globals.sql"
 test -s "$work/verified/nova-ai.env"
 test -s "$work/verified/compose.yaml"
 test -s "$work/verified/compose.production.yaml"
+test -s "$work/verified/update-env-values.py"
 
 chown ubuntu:ubuntu "$output"
 chmod 0600 "$output"

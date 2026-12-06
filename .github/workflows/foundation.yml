@@ -26,6 +26,7 @@ jobs:
       - run: pip install -r services/api/requirements.txt pytest ruff
       - run: ruff check services tests packages/shared-types
       - run: bash -n infrastructure/docker/backup-existing.sh infrastructure/docker/upgrade-existing.sh infrastructure/docker/rollback-existing.sh
+      - run: python -m py_compile infrastructure/docker/update-env-values.py
       - run: |
           psql -h 127.0.0.1 -U postgres -d test_nova -v ON_ERROR_STOP=1 -c "CREATE ROLE nova_runtime LOGIN"
           alembic -c services/api/alembic.ini upgrade head

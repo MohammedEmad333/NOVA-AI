@@ -42,26 +42,19 @@ assert_same_container() {
   after=$(docker inspect --format '{{.Id}}' "$name")
   [[ "$before" == "$after" ]] || die "Protected container changed unexpectedly: $name"
 }
-set_env_value() {
-  local key=$1 value=$2 tmp count
-  count=$(grep -c "^$key=" "$ENV_FILE" || true)
-  (( count <= 1 )) || die "Duplicate $key entries in protected env file"
-  tmp=$(mktemp /etc/nova-ai/.env.upgrade.XXXXXX)
-  if (( count == 1 )); then
-    sed "s|^$key=.*|$key=$value|" "$ENV_FILE" > "$tmp"
-  else
-    cat "$ENV_FILE" > "$tmp"
-    printf '\\n%s=%s\\n' "$key" "$value" >> "$tmp"
-  fi
-  chown root:root "$tmp"
-  chmod 0600 "$tmp"
-  mv -f "$tmp" "$ENV_FILE"
+set_env_values() {
+  python3 "$REPO_DIR/infrastructure/docker/update-env-values.py" "$ENV_FILE" "$@"
 }
 set_image_tags() {
-  local tag=$1 key
-  for key in NOVA_IMAGE_TAG NOVA_API_IMAGE_TAG NOVA_MIGRATE_IMAGE_TAG NOVA_DISCOVERY_IMAGE_TAG NOVA_MAIL_IMAGE_TAG NOVA_GATEWAY_IMAGE_TAG NOVA_WEB_IMAGE_TAG; do
-    set_env_value "$key" "$tag"
-  done
+  local tag=$1
+  set_env_values \
+    "NOVA_IMAGE_TAG=$tag" \
+    "NOVA_API_IMAGE_TAG=$tag" \
+    "NOVA_MIGRATE_IMAGE_TAG=$tag" \
+    "NOVA_DISCOVERY_IMAGE_TAG=$tag" \
+    "NOVA_MAIL_IMAGE_TAG=$tag" \
+    "NOVA_GATEWAY_IMAGE_TAG=$tag" \
+    "NOVA_WEB_IMAGE_TAG=$tag"
 }
 check_image() {
   local image=$1 digest=$2
@@ -206,7 +199,7 @@ sudo -u ubuntu -H gh auth token --hostname github.com |
   DOCKER_CONFIG="$DOCKER_CONFIG_DIR" docker login ghcr.io --username MohammedEmad333 --password-stdin
 
 log "PULL ONLY APPROVED NOVA APPLICATION IMAGES"
-DOCKER_CONFIG="$DOCKER_CONFIG_DIR" NOVA_IMAGE_TAG="$TARGET_SHA" "${compose[@]}" pull migrate gateway api discovery mail web
+DOCKER_CONFIG="$DOCKER_CONFIG_DIR" NOVA_IMAGE_TAG="$TARGET_SHA" NOVA_API_IMAGE_TAG="$TARGET_SHA" NOVA_MIGRATE_IMAGE_TAG="$TARGET_SHA" NOVA_DISCOVERY_IMAGE_TAG="$TARGET_SHA" NOVA_MAIL_IMAGE_TAG="$TARGET_SHA" NOVA_GATEWAY_IMAGE_TAG="$TARGET_SHA" NOVA_WEB_IMAGE_TAG="$TARGET_SHA" "${compose[@]}" pull migrate gateway api discovery mail web
 
 check_image ghcr.io/mohammedemad333/nova-ai-api "$API_DIGEST"
 check_image ghcr.io/mohammedemad333/nova-ai-gateway "$GATEWAY_DIGEST"
