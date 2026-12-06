@@ -15,6 +15,12 @@ die() { echo "STOP: $*" >&2; exit 1; }
 [[ -r "$ENV_FILE" ]] || die "Protected NOVA environment file is missing"
 [[ "$(stat -c '%U:%G:%a' "$ENV_FILE")" == "root:root:600" ]] || die "Environment file must be root:root mode 0600"
 [[ -d "$REPO_DIR/.git" ]] || die "NOVA repository checkout is missing"
+origin=$(sudo -u ubuntu -H git -C "$REPO_DIR" remote get-url origin)
+[[ "$origin" == "https://github.com/MohammedEmad333/NOVA-AI.git" || "$origin" == "git@github.com:MohammedEmad333/NOVA-AI.git" ]] || die "Unexpected Git origin"
+[[ "$(sudo -u ubuntu -H git -C "$REPO_DIR" branch --show-current)" == main ]] || die "Checkout main before creating the upgrade backup"
+[[ -z "$(sudo -u ubuntu -H git -C "$REPO_DIR" status --porcelain)" ]] || die "Repository working tree is not clean"
+sudo -u ubuntu -H git -C "$REPO_DIR" fetch --quiet origin main
+[[ "$(sudo -u ubuntu -H git -C "$REPO_DIR" rev-parse HEAD)" == "$(sudo -u ubuntu -H git -C "$REPO_DIR" rev-parse origin/main)" ]] || die "Checkout is not the latest origin/main"
 [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$DB_CONTAINER")" == nova-ai ]] || die "Database container is not owned by NOVA"
 [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$DB_CONTAINER")" == db ]] || die "Unexpected database service"
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$DB_CONTAINER")" == healthy ]] || die "PostgreSQL is not healthy"
@@ -36,8 +42,13 @@ work=$(mktemp -d /var/tmp/nova-ai-backup.XXXXXX)
 chmod 0700 "$work"
 passphrase=
 verify_passphrase=
+output=
+backup_success=0
 cleanup() {
   rm -rf -- "$work"
+  if [[ "$backup_success" != 1 && -n "$output" ]]; then
+    rm -f -- "$output"
+  fi
   unset passphrase verify_passphrase 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -59,9 +70,12 @@ install -m 0600 "$ENV_FILE" "$work/nova-ai.env"
 install -m 0600 "$REPO_DIR/compose.yaml" "$work/compose.yaml"
 install -m 0600 "$REPO_DIR/compose.production.yaml" "$work/compose.production.yaml"
 install -m 0600 "$REPO_DIR/infrastructure/docker/update-env-values.py" "$work/update-env-values.py"
+install -m 0600 "$REPO_DIR/infrastructure/docker/backup-existing.sh" "$work/backup-existing.sh"
+install -m 0600 "$REPO_DIR/infrastructure/docker/upgrade-existing.sh" "$work/upgrade-existing.sh"
+install -m 0600 "$REPO_DIR/infrastructure/docker/rollback-existing.sh" "$work/rollback-existing.sh"
 {
   printf 'CREATED_UTC=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  printf 'REPOSITORY_REVISION=%s\n' "$(git -C "$REPO_DIR" rev-parse HEAD)"
+  printf 'REPOSITORY_REVISION=%s\n' "$(sudo -u ubuntu -H git -C "$REPO_DIR" rev-parse HEAD)"
   printf 'DATABASE_REVISION=%s\n' "$revision"
   printf 'DATABASE_BYTES=%s\n' "$db_bytes"
   printf 'NOVA_IMAGE_TAG=%s\n' "$(sed -n 's/^NOVA_IMAGE_TAG=//p' "$ENV_FILE")"
@@ -71,7 +85,7 @@ install -m 0600 "$REPO_DIR/infrastructure/docker/update-env-values.py" "$work/up
 } > "$work/metadata.txt"
 chmod 0600 "$work/metadata.txt"
 
-tar -czf "$work/backup.tar.gz" -C "$work" nova.dump globals.sql nova-ai.env compose.yaml compose.production.yaml update-env-values.py metadata.txt
+tar -czf "$work/backup.tar.gz" -C "$work" nova.dump globals.sql nova-ai.env compose.yaml compose.production.yaml update-env-values.py backup-existing.sh upgrade-existing.sh rollback-existing.sh metadata.txt
 test -s "$work/backup.tar.gz"
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -101,6 +115,9 @@ test -s "$work/verified/nova-ai.env"
 test -s "$work/verified/compose.yaml"
 test -s "$work/verified/compose.production.yaml"
 test -s "$work/verified/update-env-values.py"
+test -s "$work/verified/backup-existing.sh"
+test -s "$work/verified/upgrade-existing.sh"
+test -s "$work/verified/rollback-existing.sh"
 
 chown ubuntu:ubuntu "$output"
 chmod 0600 "$output"
@@ -110,6 +127,7 @@ echo "===== BACKUP SUCCESS ====="
 echo "BACKUP_FILE=$output"
 echo "BACKUP_SHA256:"
 sha256sum "$output"
+backup_success=1
 echo "BACKUP_VERIFY=PASS"
 echo "DATABASE_REVISION=$revision"
 echo "The backup includes database data, PostgreSQL globals, protected env, and Compose configuration."
