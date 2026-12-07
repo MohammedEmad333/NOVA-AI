@@ -6,8 +6,10 @@ import secrets
 import time
 import traceback
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from types import SimpleNamespace
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import redis
@@ -16,14 +18,16 @@ from argon2.exceptions import VerificationError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from . import contracts as dto
-from . import free_models, turns
+from . import eligibility, free_models, google_billing, turns
 from . import schema_v1 as s
-from .gateway import adapters
+from .gateway import adapters, discovery_request
+from .providers import endpoints
+from .schema_v2 import google_cloud_links
 from .security import cipher, digest, dummy, hasher, seal, unseal
 
 engine = sql.create_engine(
@@ -353,7 +357,7 @@ def ready():
     try:
         with engine.connect() as db:
             if (
-                db.scalar(sql.text("select version_num from alembic_version")) != "0005"
+                db.scalar(sql.text("select version_num from alembic_version")) != "0006"
                 or not cache.ping()
             ):
                 raise RuntimeError()
@@ -371,9 +375,9 @@ def owned(db, table, user, ident):
     return row
 
 
-def credential_owned(db, user, ident):
+def credential_owned(db, user, ident, lock=False):
     row = db.execute(
-        sql.text("SELECT * FROM credentials WHERE owner=:owner AND id=:id"),
+        sql.text("SELECT * FROM credentials WHERE owner=:owner AND id=:id" + (" FOR UPDATE" if lock else "")),
         {"owner": user, "id": ident},
     ).mappings().one_or_none()
     if row is None:
@@ -381,44 +385,44 @@ def credential_owned(db, user, ident):
     return SimpleNamespace(**dict(row))
 
 
-def public_key(row):
-    return {
-        "id": row.id,
-        "label": row.label,
-        "provider": row.provider,
-        "free_tier_confirmed": row.free_tier_confirmed,
-    }
+def key_status(provider, project):
+    if provider == "openrouter":
+        return "zero_price_variant"
+    if provider != "gemini":
+        return "provider_billing_verification_unavailable"
+    if project is None:
+        return "provider_billing_verification_required"
+    return "google_project_recheck_required" if eligibility.project_is_free(project) else "google_cloud_billing_linked"
 
 
 @app.get("/api/credentials", response_model=list[dto.Credential])
 def list_keys(user=Depends(current)):
     with engine.connect() as db:
-        return [
-            public_key(r)
-            for r in db.execute(
-                sql.select(
-                    s.credentials.c.id,
-                    s.credentials.c.label,
-                    s.credentials.c.provider,
-                    sql.literal_column("free_tier_confirmed").label("free_tier_confirmed"),
-                )
-                .where(
-                    s.credentials.c.owner == user.id,
-                    s.credentials.c.provider.in_(tuple(free_models.FREE_PROVIDERS)),
-                )
-                .order_by(s.credentials.c.label, s.credentials.c.id)
-            )
-        ]
+        records = rows(db, sql.text("""
+            SELECT c.id,c.label,c.provider,c.free_tier_confirmed,p.enabled AS available,
+                   g.project_number,g.billing_enabled,g.billing_account_linked,
+                   g.checked_at AS billing_checked_at,
+                   (SELECT MAX(cm.verified) FROM credential_models cm WHERE cm.credential=c.id) AS last_verified
+            FROM credentials c JOIN providers p ON p.id=c.provider
+            LEFT JOIN google_cloud_links g ON g.credential=c.id AND g.owner=c.owner
+            WHERE c.owner=:owner AND c.provider IN ('groq','gemini','openrouter','cloudflare')
+            ORDER BY c.label,c.id
+        """).bindparams(owner=user.id))
+        for item in records:
+            project = item if item["project_number"] else None
+            item["billing_status"] = key_status(item["provider"], project)
+        return records
 
 
 @app.post("/api/credentials", status_code=201, response_model=dto.Credential)
 def add_key(body: NewKey, user=Depends(current)):
     if body.provider not in free_models.FREE_PROVIDERS:
         raise HTTPException(422, "free_provider_unsupported")
-    if not free_models.credential_is_free_eligible(
-        body.provider, body.free_tier_confirmed
-    ):
-        raise HTTPException(422, "free_tier_confirmation_required")
+    secret = body.key.get_secret_value()
+    try:
+        endpoints(body.provider, secret)
+    except ValueError:
+        raise HTTPException(422, "invalid_credential_format") from None
     ident = uid()
     with engine.begin() as db:
         db.execute(
@@ -432,23 +436,26 @@ def add_key(body: NewKey, user=Depends(current)):
                 "owner": user.id,
                 "label": body.label,
                 "provider": body.provider,
-                "sealed": seal(body.key.get_secret_value(), user.id, body.provider, ident),
+                "sealed": seal(secret, user.id, body.provider, ident),
                 "confirmed": body.free_tier_confirmed,
             },
         )
         audit(db, user.id, "credential.created")
+        enabled = db.scalar(sql.select(s.providers.c.enabled).where(s.providers.c.id == body.provider))
     return {
         "id": ident,
         "label": body.label,
         "provider": body.provider,
         "free_tier_confirmed": body.free_tier_confirmed,
+        "available": bool(enabled),
+        "billing_status": key_status(body.provider, None),
     }
 
 
 @app.put("/api/credentials/{ident}", response_model=dto.Identifier)
 def replace_key(ident: str, body: Key, user=Depends(current)):
     with engine.begin() as db:
-        row = credential_owned(db, user.id, ident)
+        row = credential_owned(db, user.id, ident, lock=True)
         next_confirmed = (
             row.free_tier_confirmed
             if body.free_tier_confirmed is None
@@ -459,9 +466,13 @@ def replace_key(ident: str, body: Key, user=Depends(current)):
             "free_tier_confirmed": next_confirmed,
         }
         if body.key is not None:
-            values["sealed"] = seal(
-                body.key.get_secret_value(), user.id, row.provider, ident
-            )
+            secret = body.key.get_secret_value()
+            try:
+                endpoints(row.provider, secret)
+            except ValueError:
+                raise HTTPException(422, "invalid_credential_format") from None
+            values["sealed"] = seal(secret, user.id, row.provider, ident)
+            db.execute(google_cloud_links.delete().where(google_cloud_links.c.credential == ident))
         db.execute(
             sql.text(
                 """UPDATE credentials
@@ -526,17 +537,145 @@ def test_key(ident: str, user=Depends(current)):
         row = credential_owned(db, user.id, ident)
         if row.provider not in free_models.FREE_PROVIDERS:
             raise HTTPException(409, "free_provider_unsupported")
-        if not free_models.credential_is_free_eligible(
-            row.provider, row.free_tier_confirmed
-        ):
-            raise HTTPException(409, "free_tier_confirmation_required")
         impl = adapter(db, row)
-    catalog = impl.catalog(unseal(row))
+        link = eligibility.google_link(db, row) if row.provider == "gemini" else None
+    secret = unseal(row)
+    catalog = impl.catalog(secret)
+    status = key_status(row.provider, None if link is None else link._mapping)
+    if link is not None:
+        try:
+            eligibility.require_free_project(link, row, secret)
+            status = "google_project_billing_disabled"
+        except HTTPException as exc:
+            status = exc.detail
     return {
-        "models": free_models.filter_free_models(
-            row.provider, catalog, row.free_tier_confirmed
-        )
+        "models": catalog,
+        "verifiable_models": [
+            model for model in catalog
+            if status in ("zero_price_variant", "google_project_billing_disabled")
+            and free_models.classify_free_model(row.provider, model)
+        ],
+        "billing_status": status,
     }
+
+
+OAUTH_BROWSER_COOKIE = "__Host-nova-google-oauth"
+
+
+@app.post("/api/credentials/{ident}/google-link", response_model=dto.GoogleLinkStart)
+def start_google_link(ident: str, req: Request, response: Response, user=Depends(current)):
+    # The consent callback must return to the browser that initiated linking.
+    token = req.cookies.get(cookie)
+    if not token or token != token_for(req):
+        raise HTTPException(409, "google_cloud_web_session_required")
+    limit("google-oauth", user.id, 5)
+    with engine.connect() as db:
+        row = credential_owned(db, user.id, ident)
+        if row.provider != "gemini":
+            raise HTTPException(409, "free_provider_unsupported")
+        adapter(db, row)
+    try:
+        url, browser = google_billing.create_authorization_url(
+            cache, user.id, ident, digest(token), sha256(row.sealed).hexdigest(),
+            google_billing.oauth_client_id(), google_billing.redirect_uri(origin),
+        )
+    except google_billing.GoogleCloudError as exc:
+        raise HTTPException(409, exc.code) from None
+    except redis.RedisError:
+        raise HTTPException(503, "google_cloud_oauth_unavailable") from None
+    response.set_cookie(
+        OAUTH_BROWSER_COOKIE, browser, path="/", secure=True, httponly=True,
+        samesite="lax", max_age=google_billing.STATE_TTL,
+    )
+    return {"authorization_url": url}
+
+
+def validate_google_session(db, state):
+    if not db.scalar(
+        sql.select(s.sessions.c.id).join(s.users, s.sessions.c.owner == s.users.c.id).where(
+            s.sessions.c.id == state["session"], s.sessions.c.owner == state["owner"],
+            s.sessions.c.expires > now(), s.users.c.active, s.users.c.verified,
+        )
+    ):
+        raise google_billing.GoogleCloudError("google_cloud_oauth_state_invalid")
+
+
+@app.get(google_billing.CALLBACK_PATH, include_in_schema=False)
+def finish_google_link(req: Request):
+    result = "google_cloud_oauth_failed"
+    state = None
+    try:
+        expected = google_billing.redirect_uri(origin)
+        host = req.headers.get("host")
+        if host == "api:8000":
+            # The fixed ingress proxy rewrites Host. Caddy sets X-Forwarded-Host.
+            host = req.headers.get("x-forwarded-host")
+        if req.url.path != urlsplit(expected).path or host != urlsplit(expected).netloc:
+            raise google_billing.GoogleCloudError("google_cloud_redirect_invalid")
+        state = google_billing.consume_authorization_state(
+            cache, req.query_params.get("state"), req.cookies.get(OAUTH_BROWSER_COOKIE)
+        )
+        codes = req.query_params.getlist("code")
+        if (
+            state["redirect_uri"] != expected or "error" in req.query_params
+            or len(codes) != 1 or not 1 <= len(codes[0]) <= 4096
+            or len(req.query_params.getlist("state")) != 1
+        ):
+            raise google_billing.GoogleCloudError("google_cloud_oauth_failed")
+        with engine.connect() as db:
+            validate_google_session(db, state)
+            row = credential_owned(db, state["owner"], state["credential"])
+            if row.provider != "gemini" or sha256(row.sealed).hexdigest() != state["key_version"]:
+                raise google_billing.GoogleCloudError("credential_changed")
+        exchange = discovery_request("/google/oauth/exchange", {
+            "code": codes[0], "verifier": state["verifier"], "redirect_uri": expected,
+        })
+        refresh = exchange.get("refresh_token") if isinstance(exchange, dict) else None
+        if not isinstance(refresh, str) or not 1 <= len(refresh) <= 4096:
+            raise google_billing.GoogleCloudError("google_cloud_oauth_failed")
+        billing = eligibility.inspect_google_project(unseal(row), refresh)
+        values = {
+            "sealed_refresh_token": seal(refresh, row.owner, eligibility.TOKEN_BINDING, row.id),
+            "project_number": billing["project_number"],
+            "billing_enabled": billing["billing_enabled"],
+            "billing_account_linked": billing["billing_account_linked"],
+            "checked_at": now(),
+        }
+        with engine.begin() as db:
+            validate_google_session(db, state)
+            latest = credential_owned(db, row.owner, row.id, lock=True)
+            if latest.sealed != row.sealed:
+                raise google_billing.GoogleCloudError("credential_changed")
+            from sqlalchemy.dialects.postgresql import insert
+
+            stmt = insert(google_cloud_links).values(credential=row.id, owner=row.owner, **values)
+            db.execute(stmt.on_conflict_do_update(index_elements=["credential"], set_=values))
+            db.execute(sql.text("DELETE FROM credential_models WHERE credential=:id"), {"id": row.id})
+            audit(db, row.owner, "credential.google_linked")
+        result = "google_cloud_linked" if eligibility.project_is_free(billing) else "google_cloud_billing_linked"
+    except google_billing.GoogleCloudError as exc:
+        result = exc.code
+    except HTTPException as exc:
+        if exc.detail == "provider_billing_verification_unavailable":
+            result = exc.detail
+    except redis.RedisError:
+        result = "google_cloud_oauth_unavailable"
+    response = RedirectResponse("/?google_link=" + result, status_code=303)
+    if state is not None:
+        response.delete_cookie(OAUTH_BROWSER_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+    return response
+
+
+@app.delete("/api/credentials/{ident}/google-link", status_code=204)
+def unlink_google(ident: str, user=Depends(current)):
+    with engine.begin() as db:
+        row = credential_owned(db, user.id, ident, lock=True)
+        if row.provider != "gemini":
+            raise HTTPException(409, "free_provider_unsupported")
+        db.execute(google_cloud_links.delete().where(google_cloud_links.c.credential == ident))
+        db.execute(sql.text("DELETE FROM credential_models WHERE credential=:id"), {"id": ident})
+        audit(db, user.id, "credential.google_unlinked")
+    return Response(status_code=204)
 
 
 def rows(db, query):
@@ -578,16 +717,9 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
     limit("verify-model", user.id, 10)
     with engine.connect() as db:
         row = credential_owned(db, user.id, ident)
-        if row.provider not in free_models.FREE_PROVIDERS:
-            raise HTTPException(409, "free_provider_unsupported")
-        if not free_models.credential_is_free_eligible(
-            row.provider, row.free_tier_confirmed
-        ):
-            raise HTTPException(409, "free_tier_confirmation_required")
-        if free_models.classify_free_model(
-            row.provider, body.model, row.free_tier_confirmed
-        ) is None:
-            raise HTTPException(422, "model_not_free")
+        link = eligibility.require_billable_policy(db, row)
+        if free_models.classify_free_model(row.provider, body.model) is None:
+            eligibility.deny(row.provider, "model_not_free", 422)
         local = db.execute(sql.select(s.models.c.pricing, s.models.c.available).where(
             s.models.c.provider == row.provider, s.models.c.remote_id == body.model
         )).first()
@@ -595,11 +727,8 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
             raise HTTPException(422, "model_not_free")
         impl = adapter(db, row)
     secret = unseal(row)
-    catalog = free_models.filter_free_models(
-        row.provider, impl.catalog(secret), row.free_tier_confirmed
-    )
-    if body.model not in catalog:
-        raise HTTPException(422, "model_not_free")
+    eligibility.require_catalog_model(row, impl, secret, body.model)
+    billing = eligibility.require_free_project(link, row, secret)
     impl.infer(
         secret, body.model, [{"role": "user", "content": "Reply OK"}], max_tokens=32
     )
@@ -611,6 +740,13 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
         ).first()
         if not current_key or current_key.sealed != row.sealed:
             raise HTTPException(409, "credential_changed")
+        if billing is not None:
+            latest_link = eligibility.google_link(db, row)
+            if not latest_link or latest_link.sealed_refresh_token != link.sealed_refresh_token:
+                raise HTTPException(409, "credential_changed")
+            db.execute(google_cloud_links.update().where(
+                google_cloud_links.c.credential == ident
+            ).values(billing_enabled=False, billing_account_linked=False, checked_at=now()))
         stmt = insert(s.models).values(
             id=uid(),
             provider=row.provider,
@@ -622,11 +758,14 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
         db.execute(
             stmt.on_conflict_do_update(index_elements=["provider", "remote_id"], set_={"pricing": "free"}, where=s.models.c.pricing == "unknown")
         )
-        model = db.scalar(
-            sql.select(s.models.c.id).where(
+        verified_model = db.execute(
+            sql.select(s.models.c.id, s.models.c.available, s.models.c.pricing).where(
                 s.models.c.provider == row.provider, s.models.c.remote_id == body.model
             )
-        )
+        ).one()
+        if not verified_model.available or verified_model.pricing != "free":
+            eligibility.deny(row.provider, "model_not_free", 422)
+        model = verified_model.id
         db.execute(
             sql.text(
                 "INSERT INTO credential_models(credential,model,verified) VALUES(:key,:model,:stamp) ON CONFLICT (credential,model) DO UPDATE SET verified=excluded.verified"
@@ -647,15 +786,20 @@ def models(credential_id: str | None = None, user=Depends(current)):
             FROM models m JOIN credential_models cm ON cm.model=m.id JOIN credentials c ON c.id=cm.credential
             JOIN providers p ON p.id=c.provider WHERE c.owner=:owner AND p.enabled AND m.available AND m.provider=c.provider
             AND m.pricing='free' AND cm.verified>:cutoff AND (CAST(:key AS text) IS NULL OR c.id=:key)
-            AND c.provider IN ('gemini','groq','openrouter')
+            AND (c.provider='openrouter' OR (
+                c.provider='gemini' AND EXISTS (
+                    SELECT 1 FROM google_cloud_links g WHERE g.credential=c.id AND g.owner=c.owner
+                    AND NOT g.billing_enabled AND NOT g.billing_account_linked
+                )
+            ))
             ORDER BY m.remote_id,c.id""").bindparams(
-                owner=user.id, key=credential_id, cutoff=now() - 86400
+                owner=user.id, key=credential_id, cutoff=now() - free_models.MODEL_GRANT_TTL
             ),
         )
     visible = []
     for item in available:
         if free_models.classify_free_model(
-            item["provider"], item["remote_id"], item["free_tier_confirmed"]
+            item["provider"], item["remote_id"]
         ) is None:
             continue
         visible.append(item)

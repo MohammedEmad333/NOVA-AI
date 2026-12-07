@@ -9,6 +9,14 @@ class Credential(Identifier):
     provider: str
     label: str
     free_tier_confirmed: bool
+    available: bool
+    billing_status: str
+    billing_checked_at: int | None = None
+    last_verified: int | None = None
+
+
+class GoogleLinkStart(BaseModel):
+    authorization_url: str
 
 
 class Provider(Identifier):
@@ -33,6 +41,8 @@ class Model(Identifier):
 
 class Catalog(BaseModel):
     models: list[str]
+    verifiable_models: list[str]
+    billing_status: str
 
 
 class Conversation(Identifier):

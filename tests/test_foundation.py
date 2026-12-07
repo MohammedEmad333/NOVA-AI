@@ -77,16 +77,16 @@ def test_free_provider_surface_and_attestation(client, tenant):
     response = client.get("/api/providers")
     assert response.status_code == 200, response.text
     providers = response.json()
-    assert {item["id"] for item in providers} == {"gemini", "groq", "openrouter"}
-    assert all(item["free_supported"] for item in providers)
+    assert {item["id"] for item in providers} == {"gemini", "groq", "openrouter", "cloudflare"}
+    assert {item["id"] for item in providers if item["free_supported"]} == {"gemini", "openrouter"}
     assert client.post(
         "/api/credentials",
         json={"label": "Paid", "provider": "nvidia", "key": "synthetic"},
     ).status_code == 422
-    assert client.post(
-        "/api/credentials",
-        json={"label": "Unconfirmed", "provider": "groq", "key": "synthetic"},
-    ).status_code == 422
+    for confirmed in (False, True):
+        key, _ = add(client, free_tier_confirmed=confirmed)
+        result = client.post("/api/credentials/" + key + "/verify-model", json={"model": "synthetic"})
+        assert result.json()["detail"] == "provider_billing_verification_unavailable"
 
 
 def test_tenants(client, tenant):
@@ -172,17 +172,22 @@ def test_inference(client, tenant, monkeypatch):
     calls = []
     verification_max_tokens = []
     code = 200
+    discovered = True
 
     def mock(self, method, url, **kwargs):
         if "discovery" in url:
             assert kwargs["json"]["key"] == raw
-            payload = {"data": [{"id": remote_model}]}
+            payload = {"data": [{"id": remote_model}]} if discovered else {"data": []}
         else:
             assert kwargs["json"]["api_key"] == raw
             assert (
                 kwargs["json"]["disable_fallbacks"]
                 and kwargs["json"]["model"] == "openrouter/" + remote_model
             )
+            assert kwargs["json"]["extra_body"]["provider"] == {
+                "order": ["nvidia"], "only": ["nvidia"],
+                "allow_fallbacks": False, "max_price": {"prompt": 0, "completion": 0}
+            }
             if kwargs["json"].get("max_tokens") == 32:
                 verification_max_tokens.append(kwargs["json"]["max_tokens"])
             payload = {
@@ -190,9 +195,10 @@ def test_inference(client, tenant, monkeypatch):
                 "usage": {"prompt_tokens": 3, "completion_tokens": 2},
             }
         calls.append(method)
+        status = 200 if "discovery" in url else code
         return Response(
-            code,
-            json=payload if code == 200 else {"detail": raw},
+            status,
+            json=payload if status == 200 else {"detail": raw},
             request=Request(method, url),
         )
 
@@ -225,7 +231,9 @@ def test_inference(client, tenant, monkeypatch):
         and calls == []
     )
     assert client.post("/api/credentials/" + ident + "/test").json() == {
-        "models": [remote_model]
+        "models": [remote_model],
+        "verifiable_models": [remote_model],
+        "billing_status": "zero_price_variant",
     }
     assert client.post(path, json=args).status_code == 409
     assert client.post(
@@ -239,6 +247,12 @@ def test_inference(client, tenant, monkeypatch):
     for code, expected in [(401, 422), (429, 429), (503, 502)]:
         result = client.post(path, json=args)
         assert result.status_code == expected and raw not in result.text
+    code = 200
+    discovered = False
+    assert client.post(path, json=args).json()["detail"] == "free_model_unavailable"
+    with engine.begin() as db:
+        db.execute(sql.text("UPDATE credential_models SET verified=0 WHERE credential=:id"), {"id": ident})
+    assert client.post(path, json=args).json()["detail"] == "model_verification_expired"
     usage = client.get("/api/usage").json()
     assert len(usage) == 4
     ok = next(r for r in usage if r["status"] == "ok")

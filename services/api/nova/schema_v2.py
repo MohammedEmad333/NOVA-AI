@@ -2,19 +2,21 @@
 
 import sqlalchemy as s
 
-from .schema_v1 import meta
+from . import schema_v1
+
+meta = s.MetaData()
 
 google_cloud_links = s.Table(
     "google_cloud_links",
     meta,
     s.Column(
         "credential",
-        s.ForeignKey("credentials.id", ondelete="CASCADE"),
+        s.String,
         primary_key=True,
     ),
     s.Column(
         "owner",
-        s.ForeignKey("users.id", ondelete="CASCADE"),
+        s.ForeignKey(schema_v1.users.c.id, ondelete="CASCADE"),
         nullable=False,
         index=True,
     ),
@@ -23,4 +25,9 @@ google_cloud_links = s.Table(
     s.Column("billing_enabled", s.Boolean, nullable=False),
     s.Column("billing_account_linked", s.Boolean, nullable=False),
     s.Column("checked_at", s.BigInteger, nullable=False),
+    s.ForeignKeyConstraint(
+        ("credential", "owner"),
+        (schema_v1.credentials.c.id, schema_v1.credentials.c.owner),
+        ondelete="CASCADE",
+    ),
 )

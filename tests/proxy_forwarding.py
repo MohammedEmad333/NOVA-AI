@@ -18,6 +18,8 @@ import yaml
 
 def main():
     seen = []
+    provider_preferences = []
+    provider_plugins = []
 
     class MockProvider(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -26,6 +28,9 @@ def main():
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append(self.headers.get("Authorization"))
+            if body["model"].endswith(":free"):
+                provider_preferences.append(body.get("provider"))
+                provider_plugins.append(body.get("plugins"))
             if body.get("stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -125,11 +130,12 @@ def main():
                 expected = []
                 for entry in config["model_list"]:
                     provider = entry["model_name"].split("/")[0]
+                    model = "nvidia/nemotron-3.5-lightning:free" if provider == "openrouter" else "gemini-3.1-flash-lite"
                     for stream in (False, True):
                         key = secrets.token_urlsafe(32)
                         expected.append("Bearer " + key)
                         payload = {
-                            "model": provider + "/mock-model",
+                            "model": provider + "/" + model,
                             "stream": stream,
                             "api_key": key,
                             "messages": [{"role": "user", "content": "test"}],
@@ -137,6 +143,19 @@ def main():
                             "num_retries": 0,
                             "max_tokens": 32,
                         }
+                        if provider == "openrouter":
+                            payload["extra_body"] = {
+                                "provider": {
+                                    "order": ["nvidia/nvfp4"],
+                                    "only": ["nvidia/nvfp4"],
+                                    "allow_fallbacks": False,
+                                    "max_price": {"prompt": 0, "completion": 0},
+                                },
+                                "plugins": [
+                                    {"id": plugin, "enabled": False}
+                                    for plugin in ("web", "file-parser", "response-healing")
+                                ],
+                            }
                         request = Request(
                             root + "/v1/chat/completions",
                             data=json.dumps(payload).encode(),
@@ -168,9 +187,16 @@ def main():
                                 )
                 if seen != expected:
                     raise AssertionError("Wrong upstream credential or additional call")
-                print(
-                    "Seven provider aliases forwarded fourteen distinct keys in normal and streaming mode"
-                )
+                assert provider_preferences == [
+                    {
+                        "order": ["nvidia/nvfp4"], "only": ["nvidia/nvfp4"],
+                        "allow_fallbacks": False, "max_price": {"prompt": 0, "completion": 0},
+                    }
+                ] * 2, provider_preferences
+                assert provider_plugins == [
+                    [{"id": plugin, "enabled": False} for plugin in ("web", "file-parser", "response-healing")]
+                ] * 2, provider_plugins
+                print("Gemini and OpenRouter forwarded distinct keys in normal and streaming mode; OpenRouter routing restrictions reached the provider.")
                 print(
                     next(
                         line

@@ -19,16 +19,29 @@
       },
       "Catalog": {
         "properties": {
+          "billing_status": {
+            "title": "Billing Status",
+            "type": "string"
+          },
           "models": {
             "items": {
               "type": "string"
             },
             "title": "Models",
             "type": "array"
+          },
+          "verifiable_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Verifiable Models",
+            "type": "array"
           }
         },
         "required": [
-          "models"
+          "models",
+          "verifiable_models",
+          "billing_status"
         ],
         "title": "Catalog",
         "type": "object"
@@ -92,6 +105,25 @@
       },
       "Credential": {
         "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "billing_checked_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billing Checked At"
+          },
+          "billing_status": {
+            "title": "Billing Status",
+            "type": "string"
+          },
           "free_tier_confirmed": {
             "title": "Free Tier Confirmed",
             "type": "boolean"
@@ -104,6 +136,17 @@
             "title": "Label",
             "type": "string"
           },
+          "last_verified": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Verified"
+          },
           "provider": {
             "title": "Provider",
             "type": "string"
@@ -113,9 +156,24 @@
           "id",
           "provider",
           "label",
-          "free_tier_confirmed"
+          "free_tier_confirmed",
+          "available",
+          "billing_status"
         ],
         "title": "Credential",
+        "type": "object"
+      },
+      "GoogleLinkStart": {
+        "properties": {
+          "authorization_url": {
+            "title": "Authorization Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "title": "GoogleLinkStart",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1544,6 +1602,75 @@
           }
         },
         "summary": "Replace Key"
+      }
+    },
+    "/api/credentials/{ident}/google-link": {
+      "delete": {
+        "operationId": "unlink_google_api_credentials__ident__google_link_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ident",
+            "required": true,
+            "schema": {
+              "title": "Ident",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink Google"
+      },
+      "post": {
+        "operationId": "start_google_link_api_credentials__ident__google_link_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ident",
+            "required": true,
+            "schema": {
+              "title": "Ident",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleLinkStart"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Google Link"
       }
     },
     "/api/credentials/{ident}/test": {

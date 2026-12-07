@@ -10,7 +10,7 @@ import json
 import os
 import re
 import secrets
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -60,25 +60,53 @@ def oauth_config():
     return client_id, client_secret
 
 
+CALLBACK_PATH = "/api/google-cloud/oauth/callback"
+
+
 def redirect_uri(origin):
-    return (
-        optional_setting("GOOGLE_OAUTH_REDIRECT_URI")
-        or origin.rstrip("/") + "/api/google-cloud/oauth/callback"
-    )
+    public = urlsplit(origin)
+    expected = origin + CALLBACK_PATH
+    configured = optional_setting("GOOGLE_OAUTH_REDIRECT_URI") or expected
+    if (
+        public.scheme != "https"
+        or not public.hostname
+        or public.username is not None
+        or public.path
+        or public.query
+        or public.fragment
+        or configured != expected
+    ):
+        raise GoogleCloudError("google_cloud_redirect_invalid")
+    return configured
 
 
-def create_authorization_url(cache, owner, credential, client_id, callback_uri):
+def state_key(state, browser):
+    return STATE_PREFIX + digest(state) + ":" + digest(browser)
+
+
+def create_authorization_url(
+    cache, owner, credential, session, key_version, client_id, callback_uri
+):
     state = secrets.token_urlsafe(32)
+    browser = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
-    challenge = base64.urlsafe_b64encode(
-        hashlib.sha256(verifier.encode()).digest()
-    ).rstrip(b"=").decode()
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
     payload = json.dumps(
-        {"owner": owner, "credential": credential, "verifier": verifier},
+        {
+            "owner": owner,
+            "credential": credential,
+            "verifier": verifier,
+            "session": session,
+            "key_version": key_version,
+            "redirect_uri": callback_uri,
+        },
         separators=(",", ":"),
     )
-    stored = cache.set(STATE_PREFIX + digest(state), payload, ex=STATE_TTL, nx=True)
-    if not stored:
+    if not cache.set(state_key(state, browser), payload, ex=STATE_TTL, nx=True):
         raise GoogleCloudError("google_cloud_oauth_unavailable")
     params = {
         "client_id": client_id,
@@ -87,18 +115,20 @@ def create_authorization_url(cache, owner, credential, client_id, callback_uri):
         "scope": " ".join(SCOPES),
         "access_type": "offline",
         "prompt": "consent",
-        "include_granted_scopes": "true",
         "state": state,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
-    return AUTH_URL + "?" + urlencode(params)
+    return AUTH_URL + "?" + urlencode(params), browser
 
 
-def consume_authorization_state(cache, state):
-    if not isinstance(state, str) or not 32 <= len(state) <= 256:
+def consume_authorization_state(cache, state, browser):
+    if not all(
+        isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", v)
+        for v in (state, browser)
+    ):
         raise GoogleCloudError("google_cloud_oauth_state_invalid")
-    key = STATE_PREFIX + digest(state)
+    key = state_key(state, browser)
     script = (
         "local value=redis.call('GET',KEYS[1]); "
         "if value then redis.call('DEL',KEYS[1]); end; return value"
@@ -110,9 +140,16 @@ def consume_authorization_state(cache, state):
         payload = json.loads(raw)
     except (TypeError, ValueError):
         raise GoogleCloudError("google_cloud_oauth_state_invalid") from None
-    if not all(
+    if not isinstance(payload, dict) or not all(
         isinstance(payload.get(field), str) and payload[field]
-        for field in ("owner", "credential", "verifier")
+        for field in (
+            "owner",
+            "credential",
+            "verifier",
+            "session",
+            "key_version",
+            "redirect_uri",
+        )
     ):
         raise GoogleCloudError("google_cloud_oauth_state_invalid")
     return payload
@@ -155,6 +192,8 @@ def exchange_code(code, verifier, callback_uri, client_id, client_secret):
         },
         headers={"Accept": "application/json"},
     )
+    if set(str(data.get("scope", "")).split()) != set(SCOPES):
+        raise GoogleCloudError("google_cloud_access_denied")
     access_token = data.get("access_token")
     refresh_token = data.get("refresh_token")
     if not isinstance(access_token, str) or not access_token:
@@ -197,7 +236,12 @@ def project_billing_info(access_token, api_key):
         if isinstance(parent, str)
         else None
     )
-    if not match:
+    name = lookup.get("name")
+    if (
+        not match
+        or not isinstance(name, str)
+        or not re.fullmatch(re.escape(parent) + r"/keys/[A-Za-z0-9_-]+", name)
+    ):
         raise GoogleCloudError("google_cloud_project_unavailable")
     project_number = match.group(1)
     billing = _request_json(
@@ -205,6 +249,14 @@ def project_billing_info(access_token, api_key):
         BILLING_URL.format(project_number),
         headers={"Authorization": "Bearer " + access_token},
     )
+    returned_project = billing.get("projectId")
+    if (
+        not isinstance(returned_project, str)
+        or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", returned_project)
+        or billing.get("name") != f"projects/{returned_project}/billingInfo"
+        or (returned_project.isdecimal() and returned_project != project_number)
+    ):
+        raise GoogleCloudError("google_cloud_invalid_response")
     enabled = billing.get("billingEnabled")
     billing_account = billing.get("billingAccountName")
     if type(enabled) is not bool or not isinstance(billing_account, str):
