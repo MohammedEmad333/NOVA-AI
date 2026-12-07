@@ -2,6 +2,8 @@
 
 import secrets
 
+from . import google_billing
+
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -15,6 +17,17 @@ app = FastAPI(openapi_url=None)
 
 class Probe(BaseModel):
     key: SecretStr
+
+
+class GoogleOAuthExchange(BaseModel):
+    code: SecretStr
+    verifier: SecretStr
+    redirect_uri: str
+
+
+class GoogleBillingCheck(BaseModel):
+    refresh_token: SecretStr
+    api_key: SecretStr
 
 
 @app.post("/catalog/{provider}")
@@ -43,6 +56,48 @@ async def catalog(provider: str, body: Probe, authorization: str = Header(defaul
             }
     except (ValueError, TypeError, KeyError, httpx.HTTPError):
         raise HTTPException(502, "discovery_failed") from None
+
+
+@app.post("/google/oauth/exchange")
+def google_oauth_exchange(
+    body: GoogleOAuthExchange, authorization: str = Header(default="")
+):
+    if not secrets.compare_digest(
+        authorization, "Bearer " + setting("GATEWAY_TOKEN")
+    ):
+        raise HTTPException(403, "forbidden")
+    try:
+        client_id, client_secret = google_billing.oauth_config()
+        refresh_token = google_billing.exchange_code(
+            body.code.get_secret_value(),
+            body.verifier.get_secret_value(),
+            body.redirect_uri,
+            client_id,
+            client_secret,
+        )
+        return {"refresh_token": refresh_token}
+    except google_billing.GoogleCloudError as exc:
+        raise HTTPException(409, exc.code) from None
+
+
+@app.post("/google/billing")
+def google_billing_check(
+    body: GoogleBillingCheck, authorization: str = Header(default="")
+):
+    if not secrets.compare_digest(
+        authorization, "Bearer " + setting("GATEWAY_TOKEN")
+    ):
+        raise HTTPException(403, "forbidden")
+    try:
+        client_id, client_secret = google_billing.oauth_config()
+        return google_billing.verify_project_billing(
+            body.refresh_token.get_secret_value(),
+            body.api_key.get_secret_value(),
+            client_id,
+            client_secret,
+        )
+    except google_billing.GoogleCloudError as exc:
+        raise HTTPException(409, exc.code) from None
 
 
 @app.post("/cloudflare/v1/chat/completions")
