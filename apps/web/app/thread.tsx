@@ -1,10 +1,11 @@
 "use client";
+import { providerStatus } from "./provider-status";
 import {useEffect,useRef,useState} from "react";
 import Markdown from "react-markdown";
 import highlight from "rehype-highlight";
 import {api} from "../../../packages/api-client";
 
-type Credential={id:string;provider:string;label:string;free_tier_confirmed:boolean};
+type Credential={id:string;provider:string;label:string};
 type Conversation={id:string;title:string};
 type Model={id:string;remote_id:string;pricing:string};
 type Message={id:string;role:string;content:string;outcome?:string;provider?:string|null;model?:string|null};
@@ -85,5 +86,5 @@ export default function Thread({credentials,ar,settings}:Props){
  {busy&&<div className="bubble assistant"><b>NOVA</b><div className="partial">{live||"…"}</div></div>}</div>
  {routing==="manual"&&!model&&<button disabled={busy} onClick={settings}>{t("Verify a free provider model to chat","تحقق من نموذج مجاني لبدء المحادثة")}</button>}
  <form className="composer" onSubmit={e=>{e.preventDefault();void send(draft)}}><textarea aria-label={t("Message","الرسالة")} value={draft} maxLength={12000} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send(draft)}}} placeholder={t("Write a message…","اكتب رسالة…")}/>{busy?<button type="button" onClick={()=>abort.current?.abort()}>{t("Stop","إيقاف")}</button>:<button disabled={(routing==="manual"&&!model)||!draft.trim()}>{t("Send","إرسال")}</button>}</form>
- <div role="status">{routeInfo} {error.replaceAll("_"," ")} {retry&&!busy&&<button onClick={()=>void send(retry)}>{t("Retry as a new turn","إعادة المحاولة كطلب جديد")}</button>}</div></article></div>
+ <div role="status">{routeInfo} {providerStatus(error, ar)} {retry&&!busy&&<button onClick={()=>void send(retry)}>{t("Retry as a new turn","إعادة المحاولة كطلب جديد")}</button>}</div></article></div>
 }

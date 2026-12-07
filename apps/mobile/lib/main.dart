@@ -1,7 +1,11 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'chat.dart';
+import 'provider_status.dart';
 
 void main() => runApp(const Nova());
 
@@ -43,10 +47,11 @@ class _Home extends State<Home> {
       password = TextEditingController(),
       label = TextEditingController(),
       keyText = TextEditingController();
-  bool busy = false, signup = false, freeTierConfirmed = false;
+  bool busy = false, signup = false;
   String provider = 'openrouter', status = '';
   String? editing, tested, chosen;
-  List<dynamic> discovered = [];
+  List<dynamic> discovered = [], verifiable = [];
+  String? testedBilling;
   bool recovering = false;
   List<dynamic> keys = [], providers = [];
   String t(String en, String ar) => widget.ar ? ar : en;
@@ -61,6 +66,9 @@ class _Home extends State<Home> {
   Future<void> refresh() async {
     keys = await api.call('credentials');
     providers = await api.call('providers');
+    if (providers.isNotEmpty && !providers.any((p) => p['id'] == provider)) {
+      provider = providers.first['id'];
+    }
   }
 
   Future<void> run(Future<void> Function() task) async {
@@ -71,6 +79,8 @@ class _Home extends State<Home> {
     });
     try {
       await task();
+    } on HttpException catch (error) {
+      status = providerStatus(error.message, widget.ar);
     } catch (_) {
       status = t(
         'Request failed. Check your details and connection.',
@@ -198,9 +208,45 @@ class _Home extends State<Home> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("${k['label']} · ${k['provider']}"),
+                  Text("${k['label']} · ${providerNames[k['provider']] ?? k['provider']}"),
+                  Text(t('Key saved', 'تم حفظ المفتاح') + ' · ' +
+                    (k['available'] == true
+                      ? t('Provider available', 'المزوّد متاح')
+                      : t('Provider unavailable', 'المزوّد غير متاح'))),
+                  Text(providerStatus(
+                    (tested == k['id'] ? testedBilling : k['billing_status']) as String? ?? '',
+                    widget.ar,
+                  )),
+                  Text(k['last_verified'] is int
+                    ? t('Last model verification', 'آخر تحقق من النموذج') + ' · ' +
+                      MaterialLocalizations.of(context).formatShortDate(
+                        DateTime.fromMillisecondsSinceEpoch((k['last_verified'] as int) * 1000),
+                      )
+                    : t('No verified models', 'لا توجد نماذج متحقق منها')),
+                  if (tested == k['id'] && discovered.isNotEmpty)
+                    ExpansionTile(
+                      title: Text(t('Discovered models', 'النماذج المكتشفة')),
+                      children: [for (final model in discovered) ListTile(title: Text(model as String))],
+                    ),
                   Wrap(
                     children: [
+                      if (k['provider'] == 'gemini') ...[
+                        button(t('Link Google in browser', 'ربط Google في المتصفح'), () async {
+                          await const MethodChannel('nova/browser').invokeMethod<void>(
+                            'openProviderSettings', {'origin': api.origin},
+                          );
+                          status = t(
+                            'Sign in to NOVA in your browser and link the Gemini key, then return and refresh.',
+                            'سجّل الدخول إلى NOVA في المتصفح واربط مفتاح Gemini، ثم عُد وحدّث القائمة.',
+                          );
+                        }),
+                        if (k['billing_status'] != 'provider_billing_verification_required')
+                          button(t('Unlink Google', 'إلغاء ربط Google'), () async {
+                            await api.call("credentials/${k['id']}/google-link", 'DELETE');
+                            tested = chosen = null;
+                            await refresh();
+                          }),
+                      ],
                       button(t('Test', 'اختبار'), () async {
                         final r = await api.call(
                           "credentials/${k['id']}/test",
@@ -208,7 +254,9 @@ class _Home extends State<Home> {
                         );
                         tested = k['id'];
                         discovered = r['models'];
-                        chosen = discovered.firstOrNull;
+                        verifiable = r['verifiable_models'];
+                        testedBilling = r['billing_status'];
+                        chosen = verifiable.firstOrNull;
                         status =
                             t('Models returned', 'عدد النماذج') +
                             ' ' +
@@ -220,7 +268,6 @@ class _Home extends State<Home> {
                             : () => setState(() {
                                 editing = k['id'];
                                 provider = k['provider'];
-                                freeTierConfirmed = k['free_tier_confirmed'] == true;
                                 label.text = k['label'];
                                 keyText.clear();
                               }),
@@ -249,6 +296,7 @@ class _Home extends State<Home> {
                           return;
                         await api.call("credentials/${k['id']}", 'DELETE');
                         clearKey();
+                        tested = chosen = null;
                         await refresh();
                       }),
                     ],
@@ -260,7 +308,7 @@ class _Home extends State<Home> {
                 isExpanded: true,
                 value: chosen,
                 items: [
-                  for (final m in discovered)
+                  for (final m in verifiable)
                     DropdownMenuItem(value: m as String, child: Text(m)),
                 ],
                 onChanged: (v) => setState(() => chosen = v),
@@ -275,6 +323,7 @@ class _Home extends State<Home> {
                     'model': chosen,
                   });
                   chosen = null;
+                  await refresh();
                   status = t('Verified', 'تم التحقق');
                 },
               ),
@@ -286,39 +335,26 @@ class _Home extends State<Home> {
                   for (final p in providers)
                     DropdownMenuItem(
                       value: p['id'] as String,
-                      child: Text(p['id']),
+                      child: Text(providerNames[p['id']] ?? p['id']),
                     ),
                 ],
                 onChanged: editing != null
                     ? null
                     : (p) => setState(() {
                         provider = p!;
-                        freeTierConfirmed = false;
                       }),
               ),
-            if (provider == 'groq' || provider == 'gemini')
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: freeTierConfirmed,
-                onChanged: busy ? null : (value) => setState(() => freeTierConfirmed = value ?? false),
-                title: Text(t(
-                  "I confirm this key belongs to my provider's Free tier. Chat is unavailable until NOVA can verify billing.",
-                  "أؤكد أن هذا المفتاح تابع للخطة المجانية لدى المزوّد",
-                )),
-              ),
-            if (provider == 'openrouter')
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(t(
-                  "Only explicitly :free models are eligible.",
-                  "تُقبل فقط النماذج المصنّفة صراحةً :free.",
-                )),
-              ),
+            for (final p in providers.where((p) => p['id'] == provider))
+              Text(providerStatus(p['free_policy'] as String, widget.ar)),
+            button(t('Refresh provider status', 'تحديث حالة المزوّدين'), () async {
+              tested = chosen = null;
+              await refresh();
+            }),
             field(t('Label', 'اسم المفتاح'), label),
             field(
               t(
-                'New API key',
-                'مفتاح API جديد',
+                'New API key (Cloudflare: account ID:token)',
+                'مفتاح API جديد (Cloudflare: معرّف الحساب:الرمز)',
               ),
               keyText,
               secret: true,
@@ -326,9 +362,8 @@ class _Home extends State<Home> {
             button(t('Save key', 'حفظ المفتاح'), () async {
               final data = {
                 'label': label.text,
-                'key': keyText.text,
+                if (editing == null || keyText.text.isNotEmpty) 'key': keyText.text,
                 if (editing == null) 'provider': provider,
-                'free_tier_confirmed': freeTierConfirmed,
               };
               await api.call(
                 editing == null ? 'credentials' : 'credentials/$editing',
@@ -336,7 +371,7 @@ class _Home extends State<Home> {
                 data,
               );
               clearKey();
-              freeTierConfirmed = false;
+              tested = chosen = null;
               await refresh();
             }),
             if (editing != null)
