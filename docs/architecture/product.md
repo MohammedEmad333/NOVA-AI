@@ -13,13 +13,13 @@ PR #2 builds on the foundation branch. The foundation's synchronous chat endpoin
 
 ## Model discovery
 
-Users can register OpenRouter, Groq and Gemini credentials. Model verification uses the owner’s key for discovery and a bounded 32-output-token chat probe. For OpenRouter, discovery requires an approved chat variant, text output and explicit zero prices including prompt and completion. The user must verify each desired model. Only enabled, available models with a fresh credential-specific grant (24 hours) are considered. Changing the key clears its grants. Catalog pagination is limited to the first upstream page.
+Users can save credentials for OpenRouter, Google Gemini, Groq and Cloudflare Workers AI. Test retrieves the provider catalog and shows account eligibility where verifiable. Verification sends an explicit 32-output-token chat probe after all billing checks pass. Only enabled, available models with a fresh credential-specific grant (24 hours) can serve chat. Replacing a key clears its grants and Google link.
 
-Groq and Gemini require a Free-tier declaration. NOVA currently excludes all their models from inference because an API key and an owner declaration cannot enforce a zero-charge request against a paid organization or billing-enabled project. The exact OpenRouter variants and eligibility review are recorded in [ADR 0003](../adr/0003-free-only-model-routing.md).
+OpenRouter requires an approved text chat ID and current zero-price metadata. Gemini requires an approved standard text model and fresh Google Cloud verification of the key, project and unlinked billing status. Groq and Cloudflare discovery cannot authorize a model probe. See [ADR 0005](../adr/0005-provider-specific-free-tier-billing-verification.md) and the [provider matrix](../operations/provider-eligibility.md).
 
 ## Turn protocol
 
-Web and Android default to automatic routing. A manual request supplies both credential and model IDs. The server prioritizes different eligible providers before additional candidates from the same provider. Each provider call carries the credential of the owner of the conversation. A quota or payment-required response can trigger another attempt only before the first text delta. Three total attempts are allowed. Authentication and validation failures terminate the request. Automatic routing checks Redis before selecting a candidate. Cooldowns use bounded Retry-After values from five seconds to one day with a sixty-second default.
+Web and Android default to automatic routing. A manual request supplies both credential and model IDs. The server prioritizes different eligible providers before additional candidates from the same provider. Each provider call carries the credential of the owner of the conversation. A quota or payment-required response can trigger another attempt only before the first text delta. Automatic routing may skip a candidate whose fresh policy or catalog check fails. Three total attempts are allowed. Authentication and validation failures terminate the request. Automatic routing checks Redis before selecting a candidate. Cooldowns use bounded Retry-After values from five seconds to one day with a sixty-second default.
 
 SSE emits text deltas and a terminal done or error event. A successful done event identifies the actual provider, model and number of additional attempts. Usage records preserve available token counts and attempted models. History records the provider and model on assistant messages. A deliberate retry uses a fresh request UUID. Duplicate UUIDs return 409. Interrupted replies are excluded from future context.
 
@@ -27,10 +27,10 @@ The database serializes admission per owner and permits one active turn per conv
 
 ## Verification before release
 
-All providers remain disabled after migration until an administrator enables one for controlled testing. Each live provider needs independent validation of authentication, account-specific model discovery, the selected model, a streamed turn, cancellation and an observed usage/error response. Enter an authorized test credential directly in the isolated staging client, revoke it afterward, and record only provider/model identifiers and pass/fail observations. No live provider accounts or Yalla services are needed in CI.
+Fresh installs start with providers disabled. Upgrades preserve existing operator settings. Each live provider needs independent validation of authentication, account-specific model discovery, the selected model, a streamed turn, cancellation and an observed usage/error response. Enter an authorized test credential directly in the isolated staging client, revoke it afterward, and record only provider/model identifiers and pass/fail observations. No live provider accounts or Yalla services are needed in CI.
 
 Before opening public registration, verify a real mailbox can receive and redeem both code types, confirm DNS and sender policy, verify backups and separate encryption-key recovery, and exercise concurrency and memory limits on ARM64. Release signing, device acceptance testing and explicit production approval remain separate gates.
 
 ## Provider key onboarding
 
-Web links to each catalog provider’s key management page. Users enter keys through the authenticated credential form. NOVA encrypts the keys before storage. Web and Android explain the account-tier restriction during onboarding.
+Web links to each catalog provider’s key management page. Users enter keys through the authenticated credential form. NOVA encrypts the keys before storage. Both clients show provider availability, billing eligibility, discovered models and the most recent verification time. Web hosts Google consent and Android opens it in the default browser.

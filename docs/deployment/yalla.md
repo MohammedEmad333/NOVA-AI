@@ -119,12 +119,21 @@ git pull --ff-only origin main
 Run the upgrade using the exact fresh backup path and SHA-256 printed by the backup script:
 
 ~~~sh
-sudo env NOVA_BACKUP_FILE=/home/ubuntu/nova-ai-backups/<fresh-backup-filename>.tar.gz.gpg NOVA_BACKUP_SHA256=<64-character-sha256> bash infrastructure/docker/upgrade-existing.sh
+sudo env \
+  NOVA_TARGET_SHA="$reviewed_main_sha" \
+  NOVA_PREVIOUS_API_SHA="$verified_running_api_sha" \
+  NOVA_PREVIOUS_AUX_SHA="$verified_running_aux_sha" \
+  NOVA_API_DIGEST="$reviewed_api_digest" \
+  NOVA_GATEWAY_DIGEST="$reviewed_gateway_digest" \
+  NOVA_WEB_DIGEST="$reviewed_web_digest" \
+  NOVA_BACKUP_FILE="$fresh_encrypted_backup" \
+  NOVA_BACKUP_SHA256="$verified_backup_sha256" \
+  bash infrastructure/docker/upgrade-existing.sh
 ~~~
 
-The upgrade script rejects backups older than 24 hours, verifies the file checksum, decrypts the archive interactively, checks its database revision and live configuration, and inspects the PostgreSQL dump, and asks for an explicit confirmation that the downloaded off-host copy was checksum-verified. It validates the Compose project and service ownership, PostgreSQL volume, healthy database and Redis, available resources, current image revisions, private GHCR access, and exact ARM64 image digests for release `18d747b26b8f3482635c6812d196a6c6fce96cf1`.
+The upgrade script rejects backups older than 24 hours, verifies the file checksum, decrypts the archive interactively, checks its database revision and live configuration, and inspects the PostgreSQL dump, and asks for an explicit confirmation that the downloaded off-host copy was checksum-verified. It validates the Compose project and service ownership, PostgreSQL volume, healthy database and Redis, available resources, current image revisions, private GHCR access, and exact ARM64 image digests for the owner-approved target SHA. Set the prior API/Web and auxiliary image revisions from live image labels. The auxiliary revision defaults to the API revision when all services run the same release.
 
-The script uses an atomic dotenv helper to set all service image tags together. The helper is included in the encrypted recovery archive. The script records the previous per-service image references and protected container IDs under `/var/backups/nova-ai-upgrades/`, pulls only NOVA application images, applies additive migrations through 0005, then updates Gateway, Discovery, API, Mail and Web sequentially. It uses `--no-deps` and verifies PostgreSQL, Redis, NOVA ingress and host Caddy retain their original container IDs. It does not invoke fresh-install preflight, change DNS/Caddy, restart the database/cache/ingress, prune resources, or touch unrelated Compose projects.
+The script uses an atomic dotenv helper to set all service image tags together. The helper is included in the encrypted recovery archive. The script records the previous per-service image references and protected container IDs under `/var/backups/nova-ai-upgrades/`, pulls only NOVA application images, applies additive migration 0006, then updates Gateway, Discovery, API, Mail and Web sequentially. It uses `--no-deps` and verifies PostgreSQL, Redis, NOVA ingress and host Caddy retain their original container IDs. It does not invoke fresh-install preflight, change DNS/Caddy, restart the database/cache/ingress, prune resources, or touch unrelated Compose projects.
 
 Production Compose supports per-service image tags. This is required because the current installation has a mixed prior state (API/Web at one revision and Gateway/Discovery/Mail at another). The upgrade sets all service-specific tags to the approved release. The rollback restores each service's exact previous tag in the protected env file, so future Compose operations continue to resolve the same image set.
 
@@ -134,7 +143,7 @@ If application health fails after migration, use the state file emitted by the u
 sudo bash infrastructure/docker/rollback-existing.sh /var/backups/nova-ai-upgrades/<timestamp>.env
 ~~~
 
-Rollback restores the exact previous per-service application image references and previous image tag. It deliberately does not downgrade PostgreSQL. Keep the rollback state file and encrypted backup until acceptance is complete. If application-only rollback does not restore service, stop and prepare a separately reviewed database restore/cutover plan; never restore over the production volume or downgrade schema blindly.
+Rollback restores the exact previous per-service application image references and previous image tag. When 0006 is active, follow the separately approved recovery below before running the application rollback. Keep the rollback state file and encrypted backups until acceptance is complete.
 
 ## 6. First production startup
 
@@ -215,6 +224,22 @@ Before deployment, compare each image tag and digest with the publication run, c
 
 ### Free routing and existing installations
 
-Apply migrations through 0005 before starting this API version. Revision 0004 initializes existing credentials with a false Free-tier declaration. Revision 0005 adds nullable assistant provider and model fields. Older conversations retain their original text and may have no route metadata. Downgrading removes the new metadata and declarations. Re-verify eligible OpenRouter credential/model pairs with unknown historical pricing.
+Schema 0006 is required by the new API. It adds encrypted Google links and a credential/owner integrity constraint. Existing OpenRouter grants retain their original expiry. Reverify OpenRouter pairs whose stored pricing is unknown.
+
+Keep Google OAuth unconfigured until the owner accepts the provider policy and verifies the exact HTTPS OAuth callback. For an approved Google rollout, add the OAuth configuration to the protected environment before creating the verified off-host backup. Keep request-query logging disabled at Caddy, ingress, API and Discovery. Validate Google setup using the [provider guide](../operations/provider-eligibility.md). No changes to existing registration, proxy, PostgreSQL or Redis configuration are required.
+
+### Recovery from 0006 to the previous 0005 release
+
+1. Rehearse against the encrypted backup restored to an isolated database. Confirm that the previous API release expects 0005 and that 0006 downgrade drops only Google link storage and its constraint. Retain the recovery key and a separate current off-host backup to preserve the new encrypted links if needed.
+2. In a separately approved maintenance window, stop writes through the NOVA API and disable access to Google linking. Use the already pulled, digest-verified **new** migrate image that contains revision 0006. Set `reviewed_main_sha` to its SHA.
+3. Run the downgrade in the NOVA project only.
+
+   ~~~sh
+   sudo env NOVA_MIGRATE_IMAGE_TAG="$reviewed_main_sha" docker compose \
+     -p nova-ai --env-file /etc/nova-ai/.env -f compose.yaml -f compose.production.yaml \
+     run --rm --no-deps --pull never migrate alembic downgrade 0005
+   ~~~
+
+4. Verify the database revision is 0005 and run the application rollback above with the pre-upgrade state file. Check API readiness and OpenRouter routing. Google links must be re-established after any future upgrade. If the downgrade or previous release health checks fail, stop and use the reviewed backup restore/cutover procedure.
 
 Automatic requests require a healthy Redis connection for candidate cooldowns. Inspect gateway container exit code, OOMKilled state, health probe status and bounded logs if readiness fails. Gateway dependencies for CI and the container are pinned in services/ai-router/requirements.txt.

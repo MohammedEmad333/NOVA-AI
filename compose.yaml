@@ -83,6 +83,8 @@ services:
       DATABASE_URL: postgresql+psycopg://nova_runtime:${NOVA_DB_PASSWORD:?set NOVA_DB_PASSWORD}@db/nova
       REGISTRATION_OPEN: ${REGISTRATION_OPEN:-0}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://nova-ai.edubridge.win}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
       NOVA_MASTER_KEY: ${NOVA_MASTER_KEY:?set NOVA_MASTER_KEY}
       GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
     healthcheck:
@@ -107,6 +109,10 @@ services:
     command: ["uvicorn","nova.discovery:app","--host","0.0.0.0","--no-access-log"]
     environment:
       GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://nova-ai.edubridge.win}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
     logging: {driver: none}
   mail:
     <<: *service
