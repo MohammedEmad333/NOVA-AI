@@ -1,4 +1,8 @@
-"""Read-only Google OAuth and Cloud Billing checks for Gemini Free-tier gating."""
+"""Google OAuth and Cloud Billing checks for Gemini Free-tier eligibility.
+
+External requests are executed only by the isolated discovery service, which has
+egress. The API service uses this module only for URL/state generation.
+"""
 
 import base64
 import hashlib
@@ -41,10 +45,17 @@ def optional_setting(name):
     return setting(name)
 
 
-def oauth_config():
+def oauth_client_id():
     client_id = optional_setting("GOOGLE_OAUTH_CLIENT_ID")
+    if not client_id:
+        raise GoogleCloudError("google_cloud_oauth_unconfigured")
+    return client_id
+
+
+def oauth_config():
+    client_id = oauth_client_id()
     client_secret = optional_setting("GOOGLE_OAUTH_CLIENT_SECRET")
-    if not client_id or not client_secret:
+    if not client_secret:
         raise GoogleCloudError("google_cloud_oauth_unconfigured")
     return client_id, client_secret
 
@@ -150,7 +161,7 @@ def exchange_code(code, verifier, callback_uri, client_id, client_secret):
         raise GoogleCloudError("google_cloud_token_exchange_failed")
     if not isinstance(refresh_token, str) or not refresh_token:
         raise GoogleCloudError("google_cloud_reconnect_required")
-    return access_token, refresh_token
+    return refresh_token
 
 
 def refresh_access_token(refresh_token, client_id, client_secret):
@@ -198,4 +209,19 @@ def project_billing_info(access_token, api_key):
     billing_account = billing.get("billingAccountName")
     if type(enabled) is not bool or not isinstance(billing_account, str):
         raise GoogleCloudError("google_cloud_invalid_response")
+    if enabled and not billing_account:
+        raise GoogleCloudError("google_cloud_invalid_response")
     return project_number, enabled, bool(billing_account)
+
+
+def verify_project_billing(refresh_token, api_key, client_id, client_secret):
+    access_token = refresh_access_token(refresh_token, client_id, client_secret)
+    project_number, billing_enabled, billing_account_linked = project_billing_info(
+        access_token, api_key
+    )
+    return {
+        "project_number": project_number,
+        "billing_enabled": billing_enabled,
+        "billing_account_linked": billing_account_linked,
+        "free_eligible": not billing_enabled and not billing_account_linked,
+    }
