@@ -22,7 +22,7 @@ SCOPES = (
 )
 STATE_PREFIX = "nova:google-cloud-oauth:"
 STATE_TTL = 600
-PROJECT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+PROJECT_NUMBER = re.compile(r"^[0-9]{1,20}$")
 
 
 class GoogleCloudError(Exception):
@@ -148,10 +148,8 @@ def exchange_code(code, verifier, callback_uri, client_id, client_secret):
     refresh_token = data.get("refresh_token")
     if not isinstance(access_token, str) or not access_token:
         raise GoogleCloudError("google_cloud_token_exchange_failed")
-    if refresh_token is not None and (
-        not isinstance(refresh_token, str) or not refresh_token
-    ):
-        raise GoogleCloudError("google_cloud_token_exchange_failed")
+    if not isinstance(refresh_token, str) or not refresh_token:
+        raise GoogleCloudError("google_cloud_reconnect_required")
     return access_token, refresh_token
 
 
@@ -183,17 +181,21 @@ def project_billing_info(access_token, api_key):
         headers={"Authorization": "Bearer " + access_token},
     )
     parent = lookup.get("parent")
-    if not isinstance(parent, str) or not parent.startswith("projects/"):
+    match = (
+        re.fullmatch(r"projects/([0-9]{1,20})/locations/global", parent)
+        if isinstance(parent, str)
+        else None
+    )
+    if not match:
         raise GoogleCloudError("google_cloud_project_unavailable")
-    project_id = parent.removeprefix("projects/")
-    if not PROJECT_ID.fullmatch(project_id):
-        raise GoogleCloudError("google_cloud_project_unavailable")
+    project_number = match.group(1)
     billing = _request_json(
         "GET",
-        BILLING_URL.format(project_id),
+        BILLING_URL.format(project_number),
         headers={"Authorization": "Bearer " + access_token},
     )
     enabled = billing.get("billingEnabled")
-    if type(enabled) is not bool:
+    billing_account = billing.get("billingAccountName")
+    if type(enabled) is not bool or not isinstance(billing_account, str):
         raise GoogleCloudError("google_cloud_invalid_response")
-    return project_id, enabled
+    return project_number, enabled, bool(billing_account)
