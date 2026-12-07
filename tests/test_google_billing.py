@@ -17,6 +17,15 @@ ORIGIN = "https://testserver"
 CALLBACK = google_billing.CALLBACK_PATH
 
 
+def callback(client, path, *, params, headers=None, **kwargs):
+    return client.post(
+        path,
+        data=params,
+        headers={"Origin": "https://accounts.google.com", **(headers or {})},
+        **kwargs,
+    )
+
+
 @pytest.fixture
 def google_setup(client, monkeypatch):
     owner, _ = account(client)
@@ -65,18 +74,31 @@ def test_link_binds_browser_uses_pkce_and_never_returns_secrets(
     params = start()
     assert params["code_challenge_method"] == ["S256"]
     assert params["access_type"] == ["offline"]
+    assert params["response_mode"] == ["form_post"]
     assert set(params["scope"][0].split()) == set(google_billing.SCOPES)
     state = params["state"][0]
     code = "fixture-private-code"
     cookie = client.cookies.get(main.OAUTH_BROWSER_COOKIE)
     outsider = TestClient(main.app, base_url=ORIGIN)
-    response = outsider.get(
-        CALLBACK, params={"code": code, "state": state}, follow_redirects=False
+    response = callback(
+        outsider,
+        CALLBACK,
+        params={"code": code, "state": state},
+        follow_redirects=False,
     )
     assert response.headers["location"].endswith("state_invalid")
     assert not calls
-    response = client.get(
-        CALLBACK, params={"code": code, "state": state}, follow_redirects=False
+    assert (
+        client.post(
+            CALLBACK,
+            data={"state": state, "code": code},
+            headers={"Origin": "https://foreign.invalid"},
+        ).status_code
+        == 403
+    )
+    assert client.get(CALLBACK).status_code == 405
+    response = callback(
+        client, CALLBACK, params={"code": code, "state": state}, follow_redirects=False
     )
     assert response.headers["location"] == "/?google_link=google_cloud_linked"
     digest = hashlib.sha256(calls[0]["verifier"].encode()).digest()
@@ -92,7 +114,8 @@ def test_link_binds_browser_uses_pkce_and_never_returns_secrets(
         ).one()
         assert refresh.encode() not in link.sealed_refresh_token
         assert link.project_number == "123456"
-    response = outsider.get(
+    response = callback(
+        outsider,
         CALLBACK,
         params={"state": state, "code": code},
         headers={"Cookie": f"{main.OAUTH_BROWSER_COOKIE}={cookie}"},
@@ -117,7 +140,8 @@ def test_link_rejects_wrong_redirect_expired_state_and_other_tenant(
     account(outsider)
     assert outsider.post(path).status_code == 404
     assert outsider.delete(path).status_code == 404
-    mismatched = client.get(
+    mismatched = callback(
+        client,
         CALLBACK,
         headers={"Host": "foreign.invalid"},
         params={"state": state, "code": "fixture"},
@@ -125,7 +149,8 @@ def test_link_rejects_wrong_redirect_expired_state_and_other_tenant(
     )
     assert mismatched.headers["location"].endswith("redirect_invalid")
     main.cache.delete(google_billing.state_key(state, cookie))
-    expired = client.get(
+    expired = callback(
+        client,
         CALLBACK,
         headers={"Cookie": f"{main.OAUTH_BROWSER_COOKIE}={cookie}"},
         params={"state": state, "code": "fixture"},
@@ -145,8 +170,11 @@ def test_oauth_exchange_error_spends_state(client, google_setup, monkeypatch):
 
     monkeypatch.setattr(main, "discovery_request", unavailable)
     state = start()["state"][0]
-    response = client.get(
-        CALLBACK, params={"state": state, "code": "fixture"}, follow_redirects=False
+    response = callback(
+        client,
+        CALLBACK,
+        params={"state": state, "code": "fixture"},
+        follow_redirects=False,
     )
     assert response.headers["location"] == "/?google_link=google_cloud_oauth_failed"
 
@@ -174,8 +202,11 @@ def test_fresh_billing_changes_deny_later_inference(
     )
     state = start()["state"][0]
     assert (
-        client.get(
-            CALLBACK, params={"state": state, "code": "fixture"}, follow_redirects=False
+        callback(
+            client,
+            CALLBACK,
+            params={"state": state, "code": "fixture"},
+            follow_redirects=False,
         )
         .headers["location"]
         .endswith("google_cloud_linked")
@@ -224,9 +255,6 @@ def test_relay_denies_incomplete_billing_evidence(monkeypatch, billing):
 
     def request(method, url, **kwargs):
         assert method == "GET"
-        if url == google_billing.LOOKUP_URL:
-            assert kwargs["params"] == {"keyString": "fixture"}
-            return base
         assert url == google_billing.BILLING_URL.format("42")
         return {
             "name": "projects/example/billingInfo",
@@ -235,6 +263,9 @@ def test_relay_denies_incomplete_billing_evidence(monkeypatch, billing):
         }
 
     monkeypatch.setattr(google_billing, "_request_json", request)
+    monkeypatch.setattr(
+        google_billing, "_lookup_key", lambda *args: (base["parent"], base["name"])
+    )
     with pytest.raises(google_billing.GoogleCloudError, match="invalid_response"):
         google_billing.project_billing_info("fixture-access", "fixture")
 
@@ -292,4 +323,35 @@ def test_google_relay_http_rejects_redirects(monkeypatch):
     with pytest.raises(
         google_billing.GoogleCloudError, match="verification_unavailable"
     ):
-        google_billing._request_json("GET", google_billing.LOOKUP_URL)
+        google_billing._request_json("GET", google_billing.BILLING_URL.format("42"))
+
+
+def test_google_lookup_uses_rpc_body_and_pinned_destination(monkeypatch):
+    from types import SimpleNamespace
+
+    from google.cloud import api_keys_v2
+
+    class MockKeys:
+        def __init__(self, credentials, transport, client_options):
+            assert credentials.token == "synthetic-access"
+            assert transport == "grpc"
+            assert client_options == {"api_endpoint": "apikeys.googleapis.com"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def lookup_key(self, request, retry, timeout):
+            assert request == {"key_string": "synthetic-key"}
+            assert retry is None and timeout > 0
+            return SimpleNamespace(
+                parent="projects/42/locations/global", name="fixture"
+            )
+
+    monkeypatch.setattr(api_keys_v2, "ApiKeysClient", MockKeys)
+    assert google_billing._lookup_key("synthetic-access", "synthetic-key") == (
+        "projects/42/locations/global",
+        "fixture",
+    )

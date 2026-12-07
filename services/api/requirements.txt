@@ -7,3 +7,4 @@ redis==8.2.0
 argon2-cffi==25.1.0
 cryptography==50.0.0
 httpx==0.28.1
+google-cloud-api-keys==0.9.1

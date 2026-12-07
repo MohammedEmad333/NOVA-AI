@@ -15,9 +15,10 @@ from .providers import REGISTRY, endpoints, model_names
 from .security import setting
 
 app = FastAPI(openapi_url=None)
-# Google Key Lookup requires the key in the outbound query string.
+# Never emit relay HTTP client diagnostics from the application logger.
 logging.getLogger("httpx").disabled = True
 logging.getLogger("httpcore").disabled = True
+logging.getLogger("google.cloud.api_keys_v2").setLevel(logging.WARNING)
 
 
 @app.exception_handler(RequestValidationError)

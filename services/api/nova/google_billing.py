@@ -18,7 +18,7 @@ from .security import digest
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-LOOKUP_URL = "https://apikeys.googleapis.com/v2/keys:lookupKey"
+KEYS_ENDPOINT = "apikeys.googleapis.com"
 BILLING_URL = "https://cloudbilling.googleapis.com/v1/projects/{}/billingInfo"
 SCOPES = (
     "https://www.googleapis.com/auth/cloud-platform.read-only",
@@ -112,6 +112,7 @@ def create_authorization_url(
         "client_id": client_id,
         "redirect_uri": callback_uri,
         "response_type": "code",
+        "response_mode": "form_post",
         "scope": " ".join(SCOPES),
         "access_type": "offline",
         "prompt": "consent",
@@ -221,22 +222,36 @@ def refresh_access_token(refresh_token, client_id, client_secret):
     return access_token
 
 
+def _lookup_key(access_token, api_key):
+    from google.api_core.exceptions import GoogleAPICallError
+    from google.auth.exceptions import GoogleAuthError
+    from google.cloud import api_keys_v2
+    from google.oauth2.credentials import Credentials
+
+    # The REST binding puts the credential in a URL. Use the documented RPC.
+    try:
+        with api_keys_v2.ApiKeysClient(
+            credentials=Credentials(token=access_token),
+            transport="grpc",
+            client_options={"api_endpoint": KEYS_ENDPOINT},
+        ) as client:
+            response = client.lookup_key(
+                request={"key_string": api_key}, retry=None, timeout=8
+            )
+        return response.parent, response.name
+    except (GoogleAPICallError, GoogleAuthError, ValueError):
+        raise GoogleCloudError("google_cloud_key_unavailable") from None
+
+
 def project_billing_info(access_token, api_key):
     if not isinstance(api_key, str) or not api_key:
         raise GoogleCloudError("google_cloud_key_unavailable")
-    lookup = _request_json(
-        "GET",
-        LOOKUP_URL,
-        params={"keyString": api_key},
-        headers={"Authorization": "Bearer " + access_token},
-    )
-    parent = lookup.get("parent")
+    parent, name = _lookup_key(access_token, api_key)
     match = (
         re.fullmatch(r"projects/([0-9]{1,20})/locations/global", parent)
         if isinstance(parent, str)
         else None
     )
-    name = lookup.get("name")
     if (
         not match
         or not isinstance(name, str)

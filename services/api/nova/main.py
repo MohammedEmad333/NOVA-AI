@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from hashlib import sha256
 from types import SimpleNamespace
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import redis
@@ -98,16 +98,19 @@ app.add_middleware(
 @app.middleware("http")
 async def guard(req, call_next):
     if req.method not in ("GET", "HEAD", "OPTIONS"):
-        if (
-            req.headers.get("origin") not in (None, origin)
-            or req.headers.get("x-nova-request") != "1"
-        ):
-            return JSONResponse({"detail": "request_origin_rejected"}, 403)
-        if req.headers.get("content-type", "").split(";")[0] not in (
-            "",
-            "application/json",
-        ):
-            return JSONResponse({"detail": "unsupported_media_type"}, 415)
+        request_origin = req.headers.get("origin")
+        content_type = req.headers.get("content-type", "").partition(";")[0]
+        google_callback = req.method == "POST" and req.url.path == google_billing.CALLBACK_PATH
+        if google_callback:
+            if request_origin != "https://accounts.google.com":
+                return JSONResponse({"detail": "request_origin_rejected"}, 403)
+            if content_type != "application/x-www-form-urlencoded" or req.url.query:
+                return JSONResponse({"detail": "invalid_request"}, 422)
+        else:
+            if request_origin not in (None, origin) or req.headers.get("x-nova-request") != "1":
+                return JSONResponse({"detail": "request_origin_rejected"}, 403)
+            if content_type not in ("", "application/json"):
+                return JSONResponse({"detail": "unsupported_media_type"}, 415)
         body = bytearray()
         async for chunk in req.stream():
             if len(body) + len(chunk) > 65536:
@@ -585,7 +588,7 @@ def start_google_link(ident: str, req: Request, response: Response, user=Depends
         raise HTTPException(503, "google_cloud_oauth_unavailable") from None
     response.set_cookie(
         OAUTH_BROWSER_COOKIE, browser, path="/", secure=True, httponly=True,
-        samesite="lax", max_age=google_billing.STATE_TTL,
+        samesite="none", max_age=google_billing.STATE_TTL,
     )
     return {"authorization_url": url}
 
@@ -600,8 +603,18 @@ def validate_google_session(db, state):
         raise google_billing.GoogleCloudError("google_cloud_oauth_state_invalid")
 
 
-@app.get(google_billing.CALLBACK_PATH, include_in_schema=False)
-def finish_google_link(req: Request):
+async def google_callback_fields(req: Request):
+    try:
+        return parse_qs(
+            (await req.body()).decode(), keep_blank_values=True,
+            errors="strict", max_num_fields=16,
+        )
+    except (UnicodeError, ValueError):
+        raise HTTPException(422, "invalid_request") from None
+
+
+@app.post(google_billing.CALLBACK_PATH, include_in_schema=False)
+def finish_google_link(req: Request, fields=Depends(google_callback_fields)):
     result = "google_cloud_oauth_failed"
     state = None
     try:
@@ -612,14 +625,16 @@ def finish_google_link(req: Request):
             host = req.headers.get("x-forwarded-host")
         if req.url.path != urlsplit(expected).path or host != urlsplit(expected).netloc:
             raise google_billing.GoogleCloudError("google_cloud_redirect_invalid")
+        states = fields.get("state", [])
+        if len(states) != 1:
+            raise google_billing.GoogleCloudError("google_cloud_oauth_state_invalid")
         state = google_billing.consume_authorization_state(
-            cache, req.query_params.get("state"), req.cookies.get(OAUTH_BROWSER_COOKIE)
+            cache, states[0], req.cookies.get(OAUTH_BROWSER_COOKIE)
         )
-        codes = req.query_params.getlist("code")
+        codes = fields.get("code", [])
         if (
-            state["redirect_uri"] != expected or "error" in req.query_params
+            state["redirect_uri"] != expected or "error" in fields
             or len(codes) != 1 or not 1 <= len(codes[0]) <= 4096
-            or len(req.query_params.getlist("state")) != 1
         ):
             raise google_billing.GoogleCloudError("google_cloud_oauth_failed")
         with engine.connect() as db:
@@ -662,7 +677,7 @@ def finish_google_link(req: Request):
         result = "google_cloud_oauth_unavailable"
     response = RedirectResponse("/?google_link=" + result, status_code=303)
     if state is not None:
-        response.delete_cookie(OAUTH_BROWSER_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
+        response.delete_cookie(OAUTH_BROWSER_COOKIE, path="/", secure=True, httponly=True, samesite="none")
     return response
 
 

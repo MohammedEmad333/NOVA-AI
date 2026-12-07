@@ -21,7 +21,7 @@ Credential-owner declarations, spend alerts, prepaid balances, snapshots of a re
 
 ## Security implications
 
-Google links use OAuth authorization code with PKCE S256, single-use Redis state, browser binding and exact callback origin. NOVA verifies the initiating session and tenant credential at callback and encrypts the refresh token using separate AES-GCM associated data. Migration 0006 grants access to only the new table and binds link ownership to the credential with a composite foreign key.
+Google links use OAuth authorization code with PKCE S256, single-use Redis state, browser binding and exact callback origin. Google delivers the code in an HTTPS form body and Discovery uses the LookupKey RPC to keep the key out of the URL. NOVA verifies the initiating session and tenant credential at callback and encrypts the refresh token using separate AES-GCM associated data. Migration 0006 grants access to only the new table and binds link ownership to the credential with a composite foreign key.
 
 ## Billing implications
 
