@@ -19,7 +19,8 @@ google_cloud_links = s.Table(
         index=True,
     ),
     s.Column("sealed_refresh_token", s.LargeBinary, nullable=False),
-    s.Column("project_id", s.String, nullable=True),
-    s.Column("billing_enabled", s.Boolean, nullable=True),
+    s.Column("project_number", s.String, nullable=False),
+    s.Column("billing_enabled", s.Boolean, nullable=False),
+    s.Column("billing_account_linked", s.Boolean, nullable=False),
     s.Column("checked_at", s.BigInteger, nullable=False),
 )
