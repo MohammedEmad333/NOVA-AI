@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from .free_models import OPENROUTER_FREE_CHAT_MODELS
+from .free_models import classify_free_model
 
 MODEL = re.compile(r"[@a-zA-Z0-9][@a-zA-Z0-9_./:-]{0,179}")
 
@@ -42,18 +42,27 @@ def endpoints(provider, secret):
             base + "/v1",
             secret,
         )
+    if provider == "gemini":
+        return (
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+            base,
+            secret,
+        )
     return base + "/models", base, secret
 
 
 def openrouter_free_chat(item):
-    if item.get("id") not in OPENROUTER_FREE_CHAT_MODELS:
+    if not isinstance(item.get("id"), str) or not classify_free_model(
+        "openrouter", item["id"]
+    ):
         return False
     architecture = item.get("architecture")
     prices = item.get("pricing")
     if not isinstance(architecture, dict) or not isinstance(prices, dict):
         return False
     if (
-        "text" not in (architecture.get("output_modalities") or [])
+        not isinstance(architecture.get("output_modalities"), list)
+        or "text" not in architecture["output_modalities"]
         or not {"prompt", "completion"} <= prices.keys()
     ):
         return False
@@ -64,7 +73,22 @@ def openrouter_free_chat(item):
 
 
 def model_names(provider, payload):
-    data = payload["result" if provider == "cloudflare" else "data"]
+    if provider == "gemini":
+        data = payload["models"]
+        if not isinstance(data, list):
+            raise ValueError("invalid catalog")
+        data = [
+            {"id": item["name"].removeprefix("models/")}
+            for item in data
+            if isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and isinstance(item.get("supportedGenerationMethods"), list)
+            and "generateContent" in item["supportedGenerationMethods"]
+        ]
+    else:
+        data = payload["result" if provider == "cloudflare" else "data"]
+    if not isinstance(data, list):
+        raise ValueError("invalid catalog")
     field = "name" if provider == "cloudflare" else "id"
     return sorted(
         {

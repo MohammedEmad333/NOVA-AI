@@ -5,15 +5,15 @@ umask 077
 
 REPO_DIR=/home/ubuntu/NOVA-AI
 ENV_FILE=/etc/nova-ai/.env
-TARGET_SHA=18d747b26b8f3482635c6812d196a6c6fce96cf1
-PREVIOUS_API_SHA=cc16314dcd5c571fbffd42a6028be782ffb7b78c
-PREVIOUS_OLD_SHA=d74e10666fe5601255110c6ed21448cbe4da2ac1
+TARGET_SHA=${NOVA_TARGET_SHA:-}
+PREVIOUS_API_SHA=${NOVA_PREVIOUS_API_SHA:-}
+PREVIOUS_OLD_SHA=${NOVA_PREVIOUS_AUX_SHA:-$PREVIOUS_API_SHA}
 BACKUP_DIR=/home/ubuntu/nova-ai-backups
 BACKUP_FILE=${NOVA_BACKUP_FILE:-}
 BACKUP_SHA=${NOVA_BACKUP_SHA256:-}
-API_DIGEST=sha256:9b7006aa4defae41bcce156a741c13dc0689f46585253180621225e9cf44ca9c
-GATEWAY_DIGEST=sha256:6ac687a9c5904895f521fbbc076e82971a0c36bd5fbc33cfe7afc99bd16bb74a
-WEB_DIGEST=sha256:d29b7e8f7c3783593a36fbbd9b4c2c9b142054366d0169587492141248dd3e75
+API_DIGEST=${NOVA_API_DIGEST:-}
+GATEWAY_DIGEST=${NOVA_GATEWAY_DIGEST:-}
+WEB_DIGEST=${NOVA_WEB_DIGEST:-}
 STATE_DIR=/var/backups/nova-ai-upgrades
 DOCKER_CONFIG_DIR=
 VERIFY_DIR=
@@ -76,6 +76,12 @@ check_image() {
 }
 
 [[ "$EUID" -eq 0 ]] || die "Run with sudo: sudo bash infrastructure/docker/upgrade-existing.sh"
+for release in "$TARGET_SHA" "$PREVIOUS_API_SHA" "$PREVIOUS_OLD_SHA"; do
+  [[ "$release" =~ ^[0-9a-f]{40}$ ]] || die "Supply reviewed target and previous application revisions"
+done
+for digest in "$API_DIGEST" "$GATEWAY_DIGEST" "$WEB_DIGEST"; do
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Supply all three reviewed ARM64 image digests"
+done
 [[ "$(uname -m)" == aarch64 ]] || die "Production host must be ARM64"
 [[ -d "$REPO_DIR/.git" ]] || die "Repository checkout is missing"
 cd "$REPO_DIR"
@@ -86,8 +92,7 @@ origin=$(sudo -u ubuntu -H git -C "$REPO_DIR" remote get-url origin)
 [[ -z "$(sudo -u ubuntu -H git -C "$REPO_DIR" status --porcelain)" ]] || die "Working tree is not clean"
 sudo -u ubuntu -H git -C "$REPO_DIR" fetch --quiet origin main
 [[ "$(sudo -u ubuntu -H git -C "$REPO_DIR" rev-parse HEAD)" == "$(sudo -u ubuntu -H git -C "$REPO_DIR" rev-parse origin/main)" ]] || die "Checkout is not the latest origin/main"
-sudo -u ubuntu -H git -C "$REPO_DIR" merge-base --is-ancestor "$TARGET_SHA" HEAD || die "Approved application release is not an ancestor of main"
-grep -Fq "$TARGET_SHA" infrastructure/docker/start.sh || die "Reviewed release pin is missing"
+[[ "$TARGET_SHA" == "$(sudo -u ubuntu -H git -C "$REPO_DIR" rev-parse HEAD)" ]] || die "The reviewed target must match the checked-out main commit"
 
 [[ -r "$ENV_FILE" ]] || die "Protected production env file is missing"
 [[ "$(stat -c '%U:%G:%a' "$ENV_FILE")" == "root:root:600" ]] || die "Production env file must be root:root mode 0600"
@@ -144,7 +149,7 @@ done
 
 db_revision=$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
 case "$db_revision" in
-  0003|0004|0005) ;;
+  0005|0006) ;;
   *) die "Unexpected database revision: $db_revision" ;;
 esac
 
@@ -238,12 +243,13 @@ env NOVA_IMAGE_TAG="$TARGET_SHA" NOVA_API_IMAGE_TAG="$TARGET_SHA" NOVA_MIGRATE_I
 
 log "APPLY ADDITIVE DATABASE MIGRATIONS"
 db_revision=$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
-if [[ "$db_revision" != 0005 ]]; then
+if [[ "$db_revision" != 0006 ]]; then
   env DOCKER_CONFIG="$DOCKER_CONFIG_DIR" NOVA_IMAGE_TAG="$TARGET_SHA" NOVA_MIGRATE_IMAGE_TAG="$TARGET_SHA" "${compose[@]}" run --rm --no-deps --pull never migrate alembic upgrade head
 fi
 db_revision=$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
-[[ "$db_revision" == 0005 ]] || die "Database migration did not reach 0005"
+[[ "$db_revision" == 0006 ]] || die "Database migration did not reach 0006"
 columns=$(docker exec "$db_id" psql -U nova -d nova -Atc "SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema='public' AND ((table_name='credentials' AND column_name='free_tier_confirmed') OR (table_name='messages' AND column_name IN ('provider','model'))) ORDER BY 1")
+[[ "$(docker exec "$db_id" psql -U nova -d nova -Atc "SELECT COALESCE(has_table_privilege('nova_runtime', to_regclass('public.google_cloud_links'), 'SELECT,INSERT,UPDATE,DELETE'), false)")" == t ]] || die "Google link migration or runtime grants missing"
 expected_columns=$(printf '%s\n' credentials.free_tier_confirmed messages.model messages.provider)
 [[ "$columns" == "$expected_columns" ]] || die "Expected migration columns are missing"
 
@@ -271,7 +277,7 @@ done
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$(container_id gateway)")" == healthy ]] || die "Gateway is not healthy"
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$(container_id api)")" == healthy ]] || die "API is not healthy"
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$(container_id web)")" == healthy ]] || die "Web is not healthy"
-[[ "$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')" == 0005 ]] || die "Database revision changed unexpectedly"
+[[ "$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')" == 0006 ]] || die "Database revision changed unexpectedly"
 curl --fail --silent --show-error http://127.0.0.1:8201/api/health/ready >/dev/null
 curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8200/
 
@@ -280,6 +286,6 @@ log "NOVA AI UPGRADE COMPLETE"
 "${compose[@]}" ps
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' "$(container_id api)" "$(container_id web)" "$(container_id gateway)"
 echo "APP_RELEASE=$TARGET_SHA"
-echo "DATABASE_REVISION=0005"
+echo "DATABASE_REVISION=0006"
 echo "ROLLBACK_STATE=$STATE_FILE"
 echo "No database volume, Redis, ingress, Caddy or unrelated Compose project was modified."

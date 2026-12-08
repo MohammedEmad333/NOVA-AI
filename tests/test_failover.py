@@ -6,9 +6,11 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
-from nova import free_models, turns
+from nova import eligibility, free_models, turns
 from nova import schema_v1 as s
 from nova.main import adapters, cache, engine
+from nova.schema_v2 import google_cloud_links
+from nova.security import seal
 from sqlalchemy.dialects.postgresql import insert
 from test_foundation import account, add
 
@@ -16,7 +18,7 @@ from test_foundation import account, add
 @pytest.mark.parametrize(
     "scenario",
     [
-        "groq-gemini",
+        "groq-blocked-gemini",
         "gemini-openrouter",
         "same-provider",
         "exhausted",
@@ -24,6 +26,8 @@ from test_foundation import account, add
         "authentication",
         "partial",
         "redis",
+        "unavailable",
+        "billing-unavailable",
     ],
 )
 def test_quota_routing(client, monkeypatch, scenario):
@@ -33,21 +37,14 @@ def test_quota_routing(client, monkeypatch, scenario):
     candidates = [
         ("openrouter", m) for m in sorted(free_models.OPENROUTER_FREE_CHAT_MODELS)
     ]
-    if scenario in ("groq-gemini", "gemini-openrouter"):
-        # Model a provider-enforced free entitlement for the routing engine only.
-        # Production rejects these keys, including owner-attested ones.
-        conditional = [("gemini", "gemini-3.8-flash")]
-        if scenario == "groq-gemini":
-            conditional.insert(0, ("groq", "openai/gpt-oss-20b"))
-        classify = free_models.classify_free_model
-
-        def fixture_classify(provider, model, confirmed):
-            if confirmed and (provider, model) in conditional:
-                return free_models.FreeModel("free_tier_quota", "mock-provider")
-            return classify(provider, model, confirmed)
-
-        monkeypatch.setattr(free_models, "classify_free_model", fixture_classify)
-        candidates = conditional + candidates
+    gemini = "gemini-3.1-flash-lite"
+    if scenario in ("groq-blocked-gemini", "gemini-openrouter", "billing-unavailable", "exhausted"):
+        candidates.insert(0, ("gemini", gemini))
+    expected_candidates = candidates.copy()
+    if scenario == "groq-blocked-gemini":
+        candidates.insert(0, ("groq", "openai/gpt-oss-20b"))
+    if scenario == "billing-unavailable":
+        expected_candidates = expected_candidates[1:]
     keys, ids, calls = {}, {}, []
     verified_at = int(time.time())
     for rank, (provider, remote) in enumerate(candidates):
@@ -84,10 +81,49 @@ def test_quota_routing(client, monkeypatch, scenario):
                 {"c": credential, "m": model, "t": verified_at - rank},
             )
             ids[remote] = model
+            if provider == "gemini":
+                db.execute(
+                    google_cloud_links.insert().values(
+                        owner=owner,
+                        credential=credential,
+                        sealed_refresh_token=seal(
+                            "fixture-refresh",
+                            owner,
+                            eligibility.TOKEN_BINDING,
+                            credential,
+                        ),
+                        project_number="1234",
+                        billing_enabled=False,
+                        billing_account_linked=False,
+                        checked_at=verified_at,
+                    )
+                )
+
+    def billing(path, payload):
+        assert path == "/google/billing"
+        assert payload == {
+            "api_key": keys["gemini"][1],
+            "refresh_token": "fixture-refresh",
+        }
+        if scenario == "billing-unavailable":
+            raise HTTPException(502, "blocked")
+        return {
+            "project_number": "1234",
+            "billing_enabled": False,
+            "billing_account_linked": False,
+        }
+
+    monkeypatch.setattr(eligibility, "discovery_request", billing)
 
     class Provider:
         def __init__(self, name):
             self.name = name
+
+        def catalog(self, key):
+            assert key == keys[self.name][1]
+            return [
+                m for p, m in candidates if p == self.name and scenario != "unavailable"
+            ]
 
         def infer(self, key, model, messages):
             assert key == keys[self.name][1]
@@ -128,6 +164,10 @@ def test_quota_routing(client, monkeypatch, scenario):
         assert response.status_code == 503 and calls == []
         return
     usage = client.get("/api/usage").json()
+    if scenario == "unavailable":
+        assert response.json()["detail"] == "free_model_unavailable"
+        assert calls == usage == []
+        return
     if scenario in ("authentication", "manual", "partial", "exhausted"):
         expected = {
             "authentication": 422,
@@ -145,7 +185,7 @@ def test_quota_routing(client, monkeypatch, scenario):
             assert usage[0]["output_tokens"] == 1
         return
     assert response.status_code == 200 and response.json()["fallback_attempts"] == 1
-    assert calls == candidates[:2]
+    assert calls == expected_candidates[:2]
     assert {(entry["model"], entry["status"]) for entry in usage} == {
         (calls[0][1], "quota_exhausted"),
         (calls[1][1], "ok"),

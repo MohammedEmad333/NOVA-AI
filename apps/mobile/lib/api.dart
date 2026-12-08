@@ -36,13 +36,25 @@ class Api {
           .timeout(const Duration(seconds: 10));
       if (res.statusCode >= 300) {
         if (res.statusCode == 401) token = null;
-        throw HttpException('Request failed (${res.statusCode})');
+        throw HttpException(errorDetail(body, res.statusCode));
       }
       return body.isEmpty ? null : jsonDecode(body);
     } finally {
       client.close(force: true);
     }
   }
+}
+
+String errorDetail(String body, int status) {
+  try {
+    final detail = jsonDecode(body)['detail'];
+    if (detail is String && RegExp(r'^[a-z_]{1,80}$').hasMatch(detail)) {
+      return detail;
+    }
+  } catch (_) {
+    return 'request_failed';
+  }
+  return status == 401 ? 'login_required' : 'request_failed';
 }
 
 class ChatStream {
@@ -70,8 +82,12 @@ class ChatStream {
       req.write(jsonEncode(data));
       final res = await req.close().timeout(const Duration(seconds: 35));
       if (res.statusCode == 401) api.token = null;
-      if (res.statusCode != 200)
-        throw HttpException('Request failed (${res.statusCode})');
+      if (res.statusCode != 200) {
+        final body = await utf8.decoder.bind(res).join().timeout(
+          const Duration(seconds: 10),
+        );
+        throw HttpException(errorDetail(body, res.statusCode));
+      }
       String event = '';
       bool done = false;
       await for (final line
@@ -87,7 +103,7 @@ class ChatStream {
           done = true;
           fallbackAttempts = frame['fallback_attempts'] as int? ?? 0;
         }
-        if (event == 'error') throw const HttpException('Provider unavailable');
+        if (event == 'error') throw HttpException(errorDetail(jsonEncode(frame), 502));
       }
       if (!done) throw const HttpException('Incomplete stream');
     } finally {

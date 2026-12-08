@@ -15,6 +15,7 @@ import uvicorn
 from fastapi import HTTPException
 from nova import discovery, gateway
 from nova import schema_v1 as s
+from nova.free_models import classify_free_model
 from nova.main import app, engine
 from nova.operator import bootstrap
 from nova.providers import REGISTRY
@@ -111,15 +112,19 @@ def test_provider_catalog_and_payload(provider, monkeypatch):
             pass
 
         async def get(self, url, headers):
-            assert url.startswith("https://") and headers == {
+            assert url.startswith("https://")
+            assert headers == ({"X-Goog-Api-Key": key} if provider == "gemini" else {
                 "Authorization": "Bearer " + key
-            }
+            })
             calls.append(url)
             body = (
                 {"result": [{"name": "@cf/example/chat"}]}
                 if provider == "cloudflare"
                 else {"data": [{"id": "sample"}]}
             )
+            if provider == "gemini":
+                body = {"models": [{"name": "models/gemini-3.1-flash-lite",
+                                    "supportedGenerationMethods": ["generateContent"]}]}
             if provider == "openrouter":
                 body = {"data": [{"id": "nvidia/nemotron-3.5-lightning:free",
                                   "architecture": {"output_modalities": ["text"]},
@@ -137,12 +142,16 @@ def test_provider_catalog_and_payload(provider, monkeypatch):
         )
     )["data"]
     model = items[0]["id"]
-    payload = gateway.adapters[provider].payload(secret, model, [])
-    assert (
-        payload["api_key"] == secret
-        and payload["model"] == provider + "/" + model
-        and payload["disable_fallbacks"]
-    )
+    if classify_free_model(provider, model):
+        payload = gateway.adapters[provider].payload(secret, model, [])
+        assert (
+            payload["api_key"] == secret
+            and payload["model"] == provider + "/" + model
+            and payload["disable_fallbacks"]
+        )
+    else:
+        with pytest.raises(HTTPException, match="model_not_free"):
+            gateway.adapters[provider].payload(secret, model, [])
     assert len(calls) == (2 if REGISTRY[provider].identity else 1)
 
 
@@ -231,6 +240,7 @@ def test_stream_wire_order_cancel_duplicate_and_history(client, monkeypatch):
     monkeypatch.setattr(
         gateway, "CHAT_URL", f"http://127.0.0.1:{upstream.server_port}/chat"
     )
+    monkeypatch.setattr(gateway.adapters["openrouter"], "catalog", lambda key: [remote_model])
     token = client.post("/api/mobile/sessions", json=data).json()["token"]
     args = {
         "routing_mode": "manual",
@@ -322,11 +332,11 @@ def test_atomic_master_key_rotation(client):
             cipher().decrypt(value[:12], value[12:], aad(owner, "groq", key))
 
 
-@pytest.mark.parametrize("provider", REGISTRY)
+@pytest.mark.parametrize("provider,model", [("gemini", "gemini-3.1-flash-lite"), ("openrouter", "nvidia/nemotron-3.5-lightning:free")])
 @pytest.mark.parametrize(
     "status,expected", [(400, 502), (401, 422), (402, 429), (429, 429), (503, 502), (408, 504)]
 )
-def test_provider_failure_matrix(provider, status, expected, monkeypatch):
+def test_provider_failure_matrix(provider, model, status, expected, monkeypatch):
     raw = ("a" * 32 + ":" if provider == "cloudflare" else "") + secrets.token_urlsafe(
         32
     )
@@ -353,7 +363,7 @@ def test_provider_failure_matrix(provider, status, expected, monkeypatch):
     monkeypatch.setattr(gateway.httpx, "Client", Upstream)
     with pytest.raises(HTTPException) as err:
         gateway.adapters[provider].infer(
-            raw, "model", [{"role": "user", "content": "test"}]
+            raw, model, [{"role": "user", "content": "test"}]
         )
     assert (
         err.value.status_code == expected
@@ -362,40 +372,10 @@ def test_provider_failure_matrix(provider, status, expected, monkeypatch):
     )
 
 
-def test_cloudflare_account_relay(monkeypatch):
+def test_cloudflare_inference_relay_removed():
     from fastapi.testclient import TestClient
 
-    account_id = secrets.token_hex(16)
-    key = secrets.token_urlsafe(32)
-    original = httpx.AsyncClient
-
-    def forward(req):
-        assert (
-            str(req.url)
-            == f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions"
-        )
-        assert req.headers["authorization"] == "Bearer " + key
-        assert json.loads(req.content)["model"] == "@cf/demo"
-        return httpx.Response(200, json={"choices": []})
-
-    monkeypatch.setattr(
-        discovery.httpx,
-        "AsyncClient",
-        lambda **kw: original(transport=httpx.MockTransport(forward), **kw),
-    )
-    client = TestClient(discovery.app)
-    path = "/cloudflare/v1/chat/completions"
-    assert client.post(
-        path,
-        headers={"Authorization": "Bearer " + account_id + ":" + key},
-        json={"model": "@cf/demo", "messages": []},
-    ).json() == {"choices": []}
-    assert (
-        client.post(
-            path, headers={"Authorization": "Bearer bad:" + key}, json={}
-        ).status_code
-        == 422
-    )
+    assert TestClient(discovery.app).post("/cloudflare/v1/chat/completions").status_code == 404
 
 
 def test_runtime_role_has_product_table_privileges():
@@ -413,9 +393,12 @@ def test_runtime_role_has_product_table_privileges():
                            'SELECT,INSERT,UPDATE,DELETE'
                        ) AS can_use
                 FROM unnest(ARRAY[
-                    'mail_queue','credential_models','turns','request_policy'
+                    'mail_queue','credential_models','turns','request_policy','google_cloud_links'
                 ]) AS table_name
             """)
         ).all()
-        assert len(rows) == 4
+        assert len(rows) == 5
+        assert not db.scalar(sa.text(
+            "SELECT has_table_privilege('nova_runtime','google_cloud_links','TRUNCATE,REFERENCES,TRIGGER')"
+        ))
         assert all(row.can_use for row in rows)

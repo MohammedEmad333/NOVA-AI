@@ -8,6 +8,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import create_engine, select, text
 
 from . import schema_v1 as s
+from .eligibility import TOKEN_BINDING
+from .schema_v2 import google_cloud_links
 from .security import aad, cipher
 
 
@@ -22,6 +24,19 @@ def rewrap(db, old, new):
             .where(s.credentials.c.owner == row.owner, s.credentials.c.id == row.id)
             .values(sealed=iv + new.encrypt(iv, plain, binding))
         )
+
+    if db.scalar(text("SELECT to_regclass('public.google_cloud_links')")):
+        db.execute(text("LOCK TABLE google_cloud_links IN ACCESS EXCLUSIVE MODE"))
+        for row in db.execute(select(google_cloud_links)):
+            binding = aad(row.owner, TOKEN_BINDING, row.credential)
+            value = row.sealed_refresh_token
+            plain = old.decrypt(value[:12], value[12:], binding)
+            iv = os.urandom(12)
+            db.execute(
+                google_cloud_links.update()
+                .where(google_cloud_links.c.credential == row.credential)
+                .values(sealed_refresh_token=iv + new.encrypt(iv, plain, binding))
+            )
 
 
 if __name__ == "__main__":

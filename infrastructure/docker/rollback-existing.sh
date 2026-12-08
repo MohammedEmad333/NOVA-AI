@@ -51,6 +51,7 @@ done
 [[ "$(docker inspect --format '{{.State.Health.Status}}' nova-ai-redis-1)" == healthy ]] || die "Redis is not healthy"
 
 revision=$(docker exec nova-ai-db-1 psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
+[[ "$revision" != 0006 ]] || die "Revision 0006 is active. Follow the documented owner-approved recovery to 0005 before restoring a 0005 image."
 [[ "$revision" == 0005 || "$revision" == 0004 || "$revision" == 0003 ]] || die "Unexpected database revision: $revision"
 
 cd "$REPO_DIR"

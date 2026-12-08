@@ -1,7 +1,10 @@
+import 'dart:io';
 import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'api.dart';
+import 'provider_status.dart';
 
 String requestId() {
   final r = Random.secure();
@@ -126,13 +129,15 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
       if (mounted && active.fallbackAttempts > 0) {
         setState(() => status = "${t('Fallback attempts', 'محاولات التبديل')}: ${active.fallbackAttempts}");
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted)
         setState(() {
           retry = text;
           status = active.stopped
               ? t('Stopped', 'تم الإيقاف')
-              : t('Response interrupted', 'توقف الرد');
+              : error is HttpException
+                ? providerStatus(error.message, widget.ar)
+                : t('Response interrupted', 'توقف الرد');
         });
     } finally {
       if (mounted) {

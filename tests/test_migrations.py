@@ -27,7 +27,9 @@ def test_existing_history_survives_upgrade_downgrade_and_reupgrade(monkeypatch):
                 db.exec_driver_sql("""INSERT INTO messages(id,owner,conversation,role,content,created)
                     VALUES ('m','u','c','assistant','preserved',2)""")
             for migrate, revision in [
+                (command.upgrade, "0005"),
                 (command.upgrade, "head"),
+                (command.downgrade, "0005"),
                 (command.downgrade, "0003"),
                 (command.upgrade, "head"),
             ]:
@@ -36,7 +38,10 @@ def test_existing_history_survives_upgrade_downgrade_and_reupgrade(monkeypatch):
                     assert db.exec_driver_sql(
                         "SELECT id,content,outcome FROM messages"
                     ).one() == ("m", "preserved", "ok")
-                    if revision == "head":
+                    assert db.scalar(sa.text("SELECT to_regclass('public.google_cloud_links')")) == (
+                        "google_cloud_links" if revision == "head" else None
+                    )
+                    if revision in ("0005", "head"):
                         assert db.exec_driver_sql(
                             "SELECT provider,model FROM messages"
                         ).one() == (None, None)

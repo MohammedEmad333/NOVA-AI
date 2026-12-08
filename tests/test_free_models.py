@@ -1,50 +1,30 @@
-from nova.free_models import (
-    FREE_PROVIDERS,
-    MAX_FREE_ATTEMPTS,
-    classify_free_model,
-    credential_is_free_eligible,
-    filter_free_models,
-)
+import pytest
+from fastapi import HTTPException
+from nova import eligibility
+from nova.free_models import MAX_FREE_ATTEMPTS, classify_free_model
 
 
-def test_only_supported_free_providers_are_eligible():
-    assert set(FREE_PROVIDERS) == {"gemini", "groq", "openrouter"}
-    assert not credential_is_free_eligible("groq", False)
-    assert credential_is_free_eligible("groq", True)
-    assert not credential_is_free_eligible("nvidia", True)
+@pytest.mark.parametrize("provider", ["groq", "cloudflare", "cerebras", "nvidia"])
+def test_unverifiable_account_pricing_cannot_enable_inference(provider):
+    from types import SimpleNamespace
+
+    with pytest.raises(
+        HTTPException, match="provider_billing_verification_unavailable"
+    ):
+        eligibility.require_billable_policy(None, SimpleNamespace(provider=provider))
+    assert classify_free_model(provider, "synthetic") is None
 
 
-def test_attestation_alone_cannot_enable_account_priced_inference():
-    for provider, model in [
-        ("groq", "openai/gpt-oss-120b"),
-        ("gemini", "gemini-3.8-flash"),
-    ]:
-        for confirmed in (True, False):
-            assert classify_free_model(provider, model, confirmed) is None
-
-
-def test_openrouter_requires_free_variant_and_excludes_non_chat_models():
-    assert classify_free_model(
-        "openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free", False
-    )
+def test_models_must_be_explicitly_approved():
     assert (
-        classify_free_model("openrouter", "nvidia/nemotron-3-ultra-550b-a55b", False)
-        is None
+        classify_free_model("gemini", "gemini-3.1-flash-lite").kind
+        == "project_check_required"
     )
+    assert classify_free_model("gemini", "gemini-3.1-pro-preview") is None
+    assert classify_free_model("openrouter", "nvidia/nemotron-3.5-lightning:free")
+    assert classify_free_model("openrouter", "nvidia/nemotron-3.5-lightning") is None
     assert (
-        classify_free_model("openrouter", "nvidia/nemotron-3.5-embed-1b:free", False)
-        is None
-    )
-
-
-def test_filter_never_promotes_unknown_pricing():
-    assert (
-        filter_free_models(
-            "groq",
-            ["openai/gpt-oss-120b", "unknown/model", "openai/gpt-oss-20b"],
-            True,
-        )
-        == []
+        classify_free_model("openrouter", "nvidia/nemotron-3.5-embed-1b:free") is None
     )
 
 

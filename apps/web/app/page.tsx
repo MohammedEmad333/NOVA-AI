@@ -3,13 +3,16 @@ import { useEffect, useState } from "react";
 import { api } from "../../../packages/api-client";
 import Thread from "./thread";
 import Recovery from "./recovery";
-type Key = { id: string; label: string; provider: string; free_tier_confirmed: boolean };
-type Provider = { id: string; free_tier_confirmation_required: boolean; free_policy: string };
+import { providerNames, providerStatus } from "./provider-status";
+type Key = { id: string; label: string; provider: string; available: boolean; billing_status: string; last_verified: number | null };
+type Provider = { id: string; enabled: boolean; free_policy: string };
+type Catalog = { models: string[]; verifiable_models: string[]; billing_status: string };
 
 const PROVIDER_KEY_URLS: Record<string, string> = {
   gemini: "https://aistudio.google.com/app/apikey",
   groq: "https://console.groq.com/keys",
   openrouter: "https://openrouter.ai/settings/keys",
+  cloudflare: "https://dash.cloudflare.com/profile/api-tokens",
 };
 export default function Home() {
   const [ar, setAr] = useState(false),
@@ -19,11 +22,10 @@ export default function Home() {
     [busy, setBusy] = useState(false),
     [signup, setSignup] = useState(false),
     [edit, setEdit] = useState<Key | null>(null),
-    [selectedProvider, setSelectedProvider] = useState("openrouter"),
-    [freeTierConfirmed, setFreeTierConfirmed] = useState(false);
+    [selectedProvider, setSelectedProvider] = useState("openrouter");
   const t = (en: string, arabic: string) => (ar ? arabic : en);
   const activeProvider = edit?.provider ?? selectedProvider;
-  const [chat,setChat]=useState(true),[dark,setDark]=useState(false),[probe,setProbe]=useState<{id:string;models:string[]}|null>(null);
+  const [chat,setChat]=useState(true),[dark,setDark]=useState(false),[probe,setProbe]=useState<(Catalog & {id:string})|null>(null);
   async function refresh() {
     const [k, p] = await Promise.all([
       api<Key[]>("credentials"),
@@ -40,6 +42,13 @@ export default function Home() {
   }
   useEffect(() => {
     setAr(document.documentElement.lang === "ar");
+    const url = new URL(window.location.href);
+    const result = url.searchParams.get("google_link");
+    if (result || url.searchParams.get("providers") === "1") {
+      setChat(false);
+      if (result) setStatus(result);
+      window.history.replaceState(null, "", url.pathname);
+    }
     refresh().catch((e) => {
       if (e.message !== "login_required") setStatus(e.message);
     });
@@ -143,16 +152,31 @@ export default function Home() {
           <ul>
             {keys.map((k) => (
               <li key={k.id}>
-                <b>{k.label}</b> · {k.provider}{" "}
+                <b>{k.label}</b> · {providerNames[k.provider] ?? k.provider}
+                <div>{t("Key saved", "تم حفظ المفتاح")} · {k.available ? t("Provider available", "المزوّد متاح") : t("Provider unavailable", "المزوّد غير متاح")}</div>
+                <div>{providerStatus(probe?.id === k.id ? probe.billing_status : k.billing_status ?? "", ar)}</div>
+                <div>{k.last_verified ? t("Last model verification", "آخر تحقق من النموذج") + " · " + new Date(k.last_verified * 1000).toLocaleString(ar ? "ar" : "en") : t("No verified models", "لا توجد نماذج متحقق منها")}</div>
+                {k.provider === "gemini" && <>
+                  <button disabled={busy} onClick={() => void run(async () => {
+                    const link = await api<{ authorization_url: string }>("credentials/" + k.id + "/google-link", "POST");
+                    window.location.assign(link.authorization_url);
+                  })}>{t("Link Google account", "ربط حساب Google")}</button>
+                  {k.billing_status !== "provider_billing_verification_required" &&
+                    <button disabled={busy} onClick={() => void run(async () => {
+                      await api("credentials/" + k.id + "/google-link", "DELETE");
+                      setProbe(null);
+                      await refresh();
+                    })}>{t("Unlink Google", "إلغاء ربط Google")}</button>}
+                </>}
                 <button
                   disabled={busy}
                   onClick={() =>
                     void run(async () => {
-                      const result = await api<{ models: string[] }>(
+                      const result = await api<Catalog>(
                         "credentials/" + k.id + "/test",
                         "POST",
                       );
-                      setProbe({id:k.id,models:result.models});
+                      setProbe({id:k.id,...result});
                       setStatus(
                         t("Models returned", "عدد النماذج") +
                           " " +
@@ -166,7 +190,6 @@ export default function Home() {
                 <button
                   onClick={() => {
                     setSelectedProvider(k.provider);
-                    setFreeTierConfirmed(k.free_tier_confirmed);
                     setEdit(k);
                   }}
                 >
@@ -181,6 +204,7 @@ export default function Home() {
                       void run(async () => {
                         await api("credentials/" + k.id, "DELETE");
                         setEdit(null);
+                        setProbe(null);
                         await refresh();
                       });
                   }}
@@ -190,9 +214,23 @@ export default function Home() {
               </li>
             ))}
           </ul>
-          {probe&&<form onSubmit={e=>{e.preventDefault();const model=new FormData(e.currentTarget).get("model");void run(async()=>{await api("credentials/"+probe.id+"/verify-model","POST",{model});setStatus(t("Model verified for this key","تم التحقق من النموذج لهذا المفتاح"));setProbe(null)})}}>
-            <label>{t("Discovered models","النماذج المكتشفة")}<select name="model">{probe.models.map(m=><option key={m}>{m}</option>)}</select></label>
-            <button disabled={busy||!probe.models.length}>{t("Verify model · sends a short request (up to 32 tokens)","تحقق من النموذج · يرسل طلبًا قصيرًا (حتى 32 رمزًا)")}</button></form>}
+          {probe && <>
+            <details open><summary>{t("Discovered models", "النماذج المكتشفة")}</summary>
+              <ul>{probe.models.map(model => <li key={model}>{model}</li>)}</ul>
+            </details>
+            {!!probe.verifiable_models?.length && <form onSubmit={e => {
+              e.preventDefault();
+              const model = new FormData(e.currentTarget).get("model");
+              void run(async () => {
+                await api("credentials/" + probe.id + "/verify-model", "POST", { model });
+                await refresh();
+                setStatus(t("Model verified for this key", "تم التحقق من النموذج لهذا المفتاح"));
+              });
+            }}>
+              <label>{t("Eligible models", "النماذج المؤهلة")}<select name="model">{probe.verifiable_models.map(m => <option key={m}>{m}</option>)}</select></label>
+              <button disabled={busy}>{t("Verify model · sends a short request (up to 32 tokens)", "تحقق من النموذج · يرسل طلبًا قصيرًا (حتى 32 رمزًا)")}</button>
+            </form>}
+          </>}
           <form
             key={edit?.id ?? "new"}
             onSubmit={(e) => {
@@ -202,8 +240,7 @@ export default function Home() {
               void run(async () => {
                 const data = {
                   label: f.get("label"),
-                  key: f.get("key"),
-                  free_tier_confirmed: f.get("free_tier_confirmed") === "on",
+                  key: f.get("key") || undefined,
                 };
                 await api(
                   edit ? "credentials/" + edit.id : "credentials",
@@ -212,7 +249,7 @@ export default function Home() {
                 );
                 form.reset();
                 setEdit(null);
-                setFreeTierConfirmed(false);
+                setProbe(null);
                 await refresh();
               });
             }}
@@ -227,11 +264,10 @@ export default function Home() {
                   value={activeProvider}
                   onChange={(event) => {
                     setSelectedProvider(event.target.value);
-                    setFreeTierConfirmed(false);
                   }}
                 >
                   {providers.map((p) => (
-                    <option key={p.id} value={p.id}>{p.id}</option>
+                    <option key={p.id} value={p.id}>{providerNames[p.id] ?? p.id}</option>
                   ))}
                 </select>
               </label>
@@ -247,29 +283,7 @@ export default function Home() {
                 </a>
               )}
             </div>
-            {(activeProvider === "groq" || activeProvider === "gemini") && (
-              <label className="provider-help">
-                <input
-                  type="checkbox"
-                  name="free_tier_confirmed"
-                  checked={freeTierConfirmed}
-                  onChange={(event) => setFreeTierConfirmed(event.target.checked)}
-                  required={!edit}
-                />
-                {t(
-                  "I confirm this API key belongs to my provider's Free tier. Chat is unavailable until NOVA can verify billing.",
-                  "أؤكد أن مفتاح API هذا تابع للخطة المجانية لدى المزوّد.",
-                )}
-              </label>
-            )}
-            {activeProvider === "openrouter" && (
-              <small className="provider-help">
-                {t(
-                  "Only models explicitly marked :free are eligible.",
-                  "تُقبل فقط النماذج المصنّفة صراحةً :free.",
-                )}
-              </small>
-            )}
+            <small className="provider-help">{providerStatus(providers.find(p => p.id === activeProvider)?.free_policy ?? "", ar)}</small>
             <label>
               {t("Label", "اسم المفتاح")}
               <input
@@ -281,7 +295,7 @@ export default function Home() {
             </label>
             <label>
               {t("New API key (Cloudflare: account ID:token)", "مفتاح API جديد (Cloudflare: معرّف الحساب:الرمز)")}
-              <input type="password" name="key" autoComplete="off" required />
+              <input type="password" name="key" autoComplete="off" required={!edit} />
             </label>
             <button disabled={busy}>{t("Save key", "حفظ المفتاح")}</button>
             {edit && (
@@ -299,7 +313,7 @@ export default function Home() {
               "The server could not complete this action. Check the server diagnostics before retrying.",
               "تعذّر على الخادم إكمال العملية. افحص سجلات الخادم قبل إعادة المحاولة.",
             )
-          : status.replaceAll("_", " ")}
+          : providerStatus(status, ar)}
       </p>
     </main>
   );

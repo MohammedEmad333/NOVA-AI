@@ -12,8 +12,9 @@ from uuid import uuid4
 import sqlalchemy as sa
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
-from . import free_models
+from . import eligibility, free_models
 from . import schema_v1 as s
 from .security import digest, unseal
 
@@ -89,67 +90,66 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
 
         if not automatic:
             key = owned(db, s.credentials, owner, body.credential_id)
-            confirmed = db.scalar(
-                sa.text("SELECT free_tier_confirmed FROM credentials WHERE id=:id"),
-                {"id": key.id},
-            )
-            if key.provider not in free_models.FREE_PROVIDERS:
-                raise HTTPException(409, "free_provider_unsupported")
-            if not free_models.credential_is_free_eligible(key.provider, confirmed):
-                raise HTTPException(409, "free_tier_confirmation_required")
+            eligibility.require_billable_policy(db, key)
 
         query = sa.text(
             """SELECT c.id AS credential_id,c.owner AS credential_owner,c.provider,
-            c.sealed,c.free_tier_confirmed,m.id AS model_id,m.remote_id,cm.verified
+            c.sealed,m.id AS model_id,m.remote_id,cm.verified,p.enabled,m.available
             FROM credentials c
             JOIN credential_models cm ON cm.credential=c.id
             JOIN models m ON m.id=cm.model
             JOIN providers p ON p.id=c.provider
-            WHERE c.owner=:owner AND p.enabled AND m.available AND m.provider=c.provider
-            AND m.pricing='free' AND cm.verified>:cutoff
-            AND c.provider IN ('gemini','groq','openrouter')
+            WHERE c.owner=:owner AND m.provider=c.provider
+            AND m.pricing='free'
+            AND c.provider IN ('gemini','openrouter')
             AND (CAST(:credential AS text) IS NULL OR c.id=:credential)
             AND (CAST(:model AS text) IS NULL OR m.id=:model)
             ORDER BY CASE c.provider WHEN 'groq' THEN 10 WHEN 'gemini' THEN 20
             WHEN 'openrouter' THEN 30 ELSE 99 END,cm.verified DESC,m.remote_id,c.id"""
         )
-        rows = db.execute(
-            query,
-            {
-                "owner": owner,
-                "cutoff": stamp - 86400,
-                "credential": None if automatic else body.credential_id,
-                "model": None if automatic else body.model_id,
-            },
-        ).mappings().all()
+        rows = (
+            db.execute(
+                query,
+                {
+                    "owner": owner,
+                    "credential": None if automatic else body.credential_id,
+                    "model": None if automatic else body.model_id,
+                },
+            )
+            .mappings()
+            .all()
+        )
 
         eligible = []
         cooldown_seen = False
-        seen = set()
+        rejected = None
         for row in rows:
-            if not free_models.credential_is_free_eligible(
-                row["provider"], row["free_tier_confirmed"]
+            if (
+                free_models.classify_free_model(row["provider"], row["remote_id"])
+                is None
             ):
                 continue
-            if free_models.classify_free_model(
-                row["provider"], row["remote_id"], row["free_tier_confirmed"]
-            ) is None:
+            if not row["enabled"] or not row["available"]:
+                rejected = "provider_unavailable"
+                eligibility.log_rejection(row["provider"], rejected)
                 continue
-            identity = (row["credential_id"], row["model_id"])
-            if identity in seen:
+            if row["verified"] <= stamp - free_models.MODEL_GRANT_TTL:
+                rejected = "model_verification_expired"
+                eligibility.log_rejection(row["provider"], rejected)
                 continue
-            seen.add(identity)
-
             if automatic:
                 try:
-                    cooling = cache.get(
-                        cooldown_key(
-                            owner,
-                            row["provider"],
-                            row["credential_id"],
-                            row["model_id"],
+                    cooling = (
+                        cache.get(
+                            cooldown_key(
+                                owner,
+                                row["provider"],
+                                row["credential_id"],
+                                row["model_id"],
+                            )
                         )
-                    ) is not None
+                        is not None
+                    )
                 except Exception:
                     raise HTTPException(503, "cooldown_unavailable") from None
                 if cooling:
@@ -161,11 +161,12 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
                 owner=row["credential_owner"],
                 provider=row["provider"],
                 sealed=row["sealed"],
-                free_tier_confirmed=row["free_tier_confirmed"],
             )
             try:
+                eligibility.require_billable_policy(db, credential)
                 impl = adapter(db, credential)
-            except HTTPException:
+            except HTTPException as exc:
+                rejected = exc.detail
                 continue
             eligible.append(
                 Candidate(
@@ -186,13 +187,15 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
                 if candidate is not None:
                     ordered.append(candidate)
             ordered.extend(item for item in eligible if item not in ordered)
-            candidates = ordered[: free_models.MAX_FREE_ATTEMPTS]
+            candidates = ordered
         else:
             candidates = eligible[:1]
 
         if not candidates:
             if cooldown_seen:
                 raise HTTPException(429, "free_models_temporarily_unavailable")
+            if rejected:
+                raise HTTPException(409, rejected)
             if not automatic:
                 raise HTTPException(409, "free_model_unavailable")
             raise HTTPException(409, "free_models_unavailable")
@@ -257,6 +260,69 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
         )
         turn.activate(candidates[0])
         return turn
+
+
+def prepare_attempt(engine, candidate):
+    key = candidate.credential
+    with engine.connect() as db:
+        grant = db.execute(
+            sa.text("""
+            SELECT c.sealed,cm.verified,m.available,p.enabled,m.pricing,m.remote_id
+            FROM credentials c
+            JOIN credential_models cm ON cm.credential=c.id
+            JOIN models m ON m.id=cm.model AND m.provider=c.provider
+            JOIN providers p ON p.id=c.provider
+            WHERE c.id=:key AND c.owner=:owner AND c.provider=:provider AND m.id=:model
+        """),
+            {
+                "key": key.id,
+                "owner": key.owner,
+                "provider": key.provider,
+                "model": candidate.model,
+            },
+        ).first()
+        if not grant or grant.sealed != key.sealed:
+            eligibility.deny(key.provider, "free_model_unavailable")
+        if grant.verified <= time.time() - free_models.MODEL_GRANT_TTL:
+            eligibility.deny(key.provider, "model_verification_expired")
+        if not grant.available or not grant.enabled:
+            eligibility.deny(key.provider, "provider_unavailable")
+        if grant.pricing != "free" or grant.remote_id != candidate.remote:
+            eligibility.deny(key.provider, "model_not_free")
+        link = eligibility.require_billable_policy(db, key)
+
+    secret = unseal(key)
+    eligibility.require_catalog_model(key, candidate.adapter, secret, candidate.remote)
+    eligibility.require_free_project(link, key, secret)
+    return secret
+
+
+def safe_detail(exc):
+    if exc.detail == "credential_rejected":
+        return "provider_authentication_rejected"
+    return exc.detail
+
+
+def can_skip_preflight(exc):
+    return safe_detail(exc) not in (
+        "provider_authentication_rejected",
+        "limiter_unavailable",
+        "cooldown_unavailable",
+    )
+
+
+def preflight_failure(turn, candidate, exc, index, quota_seen):
+    detail = safe_detail(exc)
+    if detail == "provider_quota_or_rate_limit":
+        set_cooldown(turn, candidate, exc)
+        quota_seen = True
+    if turn.auto and not can_skip_preflight(exc):
+        return detail, False, quota_seen
+    if turn.auto and index + 1 < len(turn.candidates):
+        return detail, True, quota_seen
+    if turn.auto and quota_seen:
+        detail = "free_models_exhausted"
+    return detail, False, quota_seen
 
 
 def token_count(usage, name):
@@ -396,6 +462,7 @@ def streamed(engine, turn):
         length = 0
         usage = {}
         status = "cancelled"
+        quota_seen = False
         try:
             for index, candidate in enumerate(turn.candidates):
                 turn.activate(candidate)
@@ -406,6 +473,20 @@ def streamed(engine, turn):
                     status = exc.detail
                     break
 
+                try:
+                    secret = await run_in_threadpool(prepare_attempt, engine, candidate)
+                except HTTPException as exc:
+                    try:
+                        status, retry, quota_seen = preflight_failure(
+                            turn, candidate, exc, index, quota_seen
+                        )
+                    except HTTPException as failure:
+                        status = failure.detail
+                        break
+                    if retry:
+                        continue
+                    break
+
                 turn.attempts += 1
                 attempt_started = turn.attempt_started = time.monotonic()
                 attempt_usage = {}
@@ -413,9 +494,7 @@ def streamed(engine, turn):
                 sent_any = False
                 try:
                     async with aclosing(
-                        candidate.adapter.stream(
-                            unseal(candidate.credential), candidate.remote, turn.context
-                        )
+                        candidate.adapter.stream(secret, candidate.remote, turn.context)
                     ) as upstream:
                         async for piece, counts in upstream:
                             if counts:
@@ -432,12 +511,18 @@ def streamed(engine, turn):
                     break
                 except HTTPException as exc:
                     if exc.detail == "provider_quota_or_rate_limit":
+                        quota_seen = True
                         try:
                             set_cooldown(turn, candidate, exc)
                         except HTTPException as cooldown_error:
                             status = cooldown_error.detail
                             break
-                        if turn.auto and not sent_any and index + 1 < len(turn.candidates):
+                        if (
+                            turn.auto
+                            and not sent_any
+                            and index + 1 < len(turn.candidates)
+                            and turn.attempts < free_models.MAX_FREE_ATTEMPTS
+                        ):
                             record_quota_attempt(
                                 engine, turn, candidate, attempt_started, attempt_usage
                             )
@@ -448,7 +533,7 @@ def streamed(engine, turn):
                             else exc.detail
                         )
                     else:
-                        status = exc.detail
+                        status = safe_detail(exc)
                     break
                 except (asyncio.CancelledError, GeneratorExit):
                     raise
@@ -473,7 +558,10 @@ def streamed(engine, turn):
                 },
             )
         else:
-            yield event("error", {"detail": status, "fallback_attempts": max(0, turn.attempts - 1)})
+            yield event(
+                "error",
+                {"detail": status, "fallback_attempts": max(0, turn.attempts - 1)},
+            )
 
     return StreamingResponse(
         generate(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
@@ -484,6 +572,7 @@ def buffered(engine, turn):
     answer = ""
     usage = {}
     status = "provider_unavailable"
+    quota_seen = False
     try:
         for index, candidate in enumerate(turn.candidates):
             turn.activate(candidate)
@@ -494,11 +583,28 @@ def buffered(engine, turn):
                 status = exc.detail
                 raise
 
+            try:
+                secret = prepare_attempt(engine, candidate)
+            except HTTPException as exc:
+                try:
+                    status, retry, quota_seen = preflight_failure(
+                        turn, candidate, exc, index, quota_seen
+                    )
+                except HTTPException as failure:
+                    status = failure.detail
+                    raise
+                if retry:
+                    continue
+                raise HTTPException(
+                    429 if status == "free_models_exhausted" else exc.status_code,
+                    status,
+                ) from None
+
             turn.attempts += 1
             attempt_started = turn.attempt_started = time.monotonic()
             try:
                 answer, input_tokens, output_tokens = candidate.adapter.infer(
-                    unseal(candidate.credential), candidate.remote, turn.context
+                    secret, candidate.remote, turn.context
                 )
                 usage = {
                     "prompt_tokens": input_tokens,
@@ -514,20 +620,25 @@ def buffered(engine, turn):
                 }
             except HTTPException as exc:
                 if exc.detail == "provider_quota_or_rate_limit":
+                    quota_seen = True
                     try:
                         set_cooldown(turn, candidate, exc)
                     except HTTPException as cooldown_error:
                         status = cooldown_error.detail
                         raise
-                    if turn.auto and index + 1 < len(turn.candidates):
+                    if (
+                        turn.auto
+                        and index + 1 < len(turn.candidates)
+                        and turn.attempts < free_models.MAX_FREE_ATTEMPTS
+                    ):
                         record_quota_attempt(
                             engine, turn, candidate, attempt_started, usage
                         )
                         continue
                     status = "free_models_exhausted" if turn.auto else exc.detail
                     raise HTTPException(429, status) from None
-                status = exc.detail
-                raise
+                status = safe_detail(exc)
+                raise HTTPException(exc.status_code, status) from None
             except Exception:
                 status = "provider_unavailable"
                 raise HTTPException(502, "provider_unavailable") from None

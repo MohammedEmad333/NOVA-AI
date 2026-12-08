@@ -12,9 +12,13 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  else if(path==='/api/sessions'){auth=req.method==='POST';}
  else if(path==='/api/accounts/redeem'||path==='/api/accounts/request-code')response={ok:true};
  else if(!auth){status=401;response={detail:'login_required'}}
- else if(path==='/api/providers')response=[{id:'gemini',enabled:true,free_supported:true,free_tier_confirmation_required:true,free_policy:'Gemini Free tier'},{id:'groq',enabled:true,free_supported:true,free_tier_confirmation_required:true,free_policy:'Groq Free tier'},{id:'openrouter',enabled:true,free_supported:true,free_tier_confirmation_required:false,free_policy:'OpenRouter :free only'}];
- else if(path==='/api/credentials'){if(req.method==='POST')key=true;response=key?[{id:'k',provider:'openrouter',label:'Personal',free_tier_confirmed:true}]:[];}
- else if(path.endsWith('/test'))response={models:['nvidia/nemotron-3.5-lightning:free']};
+ else if(path==='/api/providers')response=[
+ {id:'gemini',enabled:true,free_policy:'google_project_verification'},
+ {id:'groq',enabled:true,free_policy:'billing_verification_unavailable'},
+ {id:'cloudflare',enabled:true,free_policy:'billing_verification_unavailable'},
+ {id:'openrouter',enabled:true,free_policy:'zero_price_variant'}];
+ else if(path==='/api/credentials'){if(req.method==='POST')key=true;response=key?[{id:'k',provider:'openrouter',label:'Personal',available:true,billing_status:'zero_price_variant',last_verified:verified?1733000000:null}]:[];}
+ else if(path.endsWith('/test'))response={models:['nvidia/nemotron-3.5-lightning:free'],verifiable_models:['nvidia/nemotron-3.5-lightning:free'],billing_status:'zero_price_variant'};
  else if(path.endsWith('/verify-model')){verified=true;response={id:'m'}}
  else if(path==='/api/models')response=verified?[{id:'m',remote_id:'nvidia/nemotron-3.5-lightning:free',pricing:'free'}]:[];
  else if(path==='/api/conversations'){if(req.method==='POST')chat=true;response=req.method==='POST'?{id:'c'}:chat?[{id:'c',title:'Hello'}]:[]}
@@ -33,6 +37,7 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  const providerLinks:Record<string,string>={
   gemini:'https://aistudio.google.com/app/apikey',
   groq:'https://console.groq.com/keys',
+  cloudflare:'https://dash.cloudflare.com/profile/api-tokens',
   openrouter:'https://openrouter.ai/settings/keys',
  };
  await expect(page.locator('#provider-select')).toHaveValue('openrouter');
@@ -44,7 +49,7 @@ test('account, credential controls, incremental chat and RTL history',async({pag
   await expect(link).toHaveAttribute('rel','noopener noreferrer');
  }
  await page.locator('#provider-select').selectOption('groq');
- await page.locator('input[name="free_tier_confirmed"]').check();
+ await expect(page.getByText(/Catalog only/)).toBeVisible();
  await page.locator('#provider-select').selectOption('openrouter');
  await page.getByLabel('Label',{exact:true}).fill('Personal');await page.getByLabel(/New API key/).fill('synthetic');await page.getByRole('button',{name:'Save key'}).click();
  await page.getByRole('button',{name:'Test',exact:true}).click();await page.getByRole('button',{name:/Verify model ·/}).click();await page.getByRole('button',{name:'Chat',exact:true}).click();

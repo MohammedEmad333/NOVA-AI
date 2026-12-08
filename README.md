@@ -1,6 +1,6 @@
 # NOVA AI
 
-NOVA AI provides Web and Android chat with the signed-in user's own provider credentials. Automatic routing retries eligible free models on quota exhaustion, with up to three provider attempts per turn. Users can also select a single free model manually. The catalog includes OpenRouter, Groq and Gemini. Currently only reviewed OpenRouter free variants can serve inference. All providers start disabled. See [model eligibility and billing limitations](docs/adr/0003-free-only-model-routing.md) and [product behavior and release gates](docs/architecture/product.md).
+NOVA AI provides Web and Android chat using the signed-in user’s own provider credentials. It routes among verified free models, with up to three attempts per turn. Users can also choose a verified model manually. OpenRouter uses approved zero-price `:free` variants. Gemini requires a linked Google identity and fresh evidence that the API key belongs to a project with billing disabled and no billing account. Groq and Cloudflare Workers AI support catalog testing. See [provider eligibility and troubleshooting](docs/operations/provider-eligibility.md) and the [release gates](docs/architecture/product.md).
 
 | Component | Entry point |
 | --- | --- |
