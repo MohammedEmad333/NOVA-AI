@@ -85,3 +85,24 @@ def test_live_openrouter_metadata_must_confirm_zero_pricing_and_text_output():
         {"id": "unknown/chat:free"},
     ]:
         assert model_names("openrouter", {"data": [good | invalid]}) == []
+
+
+def test_reasoning_reply_without_text_is_not_a_successful_probe(monkeypatch):
+    from nova import gateway
+
+    # Live shape from nemotron-3.5-lightning:free when thinking used the whole budget.
+    cut_off = {
+        "choices": [{"message": {"content": None, "reasoning": "..."}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 7, "completion_tokens": 32},
+    }
+    monkeypatch.setattr(gateway, "request", lambda *args, **kwargs: cut_off)
+    with pytest.raises(HTTPException, match="provider_invalid_response"):
+        gateway.adapters["openrouter"].infer(
+            "synthetic", "nvidia/nemotron-3.5-lightning:free", [], max_tokens=32
+        )
+
+
+def test_verification_budget_leaves_room_for_reasoning():
+    from nova.free_models import VERIFY_MAX_TOKENS
+
+    assert 256 <= VERIFY_MAX_TOKENS <= 1024

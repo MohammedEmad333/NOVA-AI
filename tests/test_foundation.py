@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sql
 from fastapi.testclient import TestClient
-from nova import gateway
+from nova import free_models, gateway
 from nova import schema_v1 as s
 from nova.main import app, engine
 from nova.security import digest, unseal
@@ -189,7 +189,7 @@ def test_inference(client, tenant, monkeypatch):
                 "order": ["nvidia"], "only": ["nvidia"],
                 "allow_fallbacks": False, "max_price": {"prompt": 0, "completion": 0}
             }
-            if kwargs["json"].get("max_tokens") == 32:
+            if kwargs["json"].get("max_tokens") == free_models.VERIFY_MAX_TOKENS:
                 verification_max_tokens.append(kwargs["json"]["max_tokens"])
             payload = {
                 "choices": [{"message": {"content": "hello"}}],
@@ -240,7 +240,7 @@ def test_inference(client, tenant, monkeypatch):
     assert client.post(
         "/api/credentials/" + ident + "/verify-model", json={"model": remote_model}
     ).is_success
-    assert verification_max_tokens == [32]
+    assert verification_max_tokens == [256]
     assert client.get("/api/models").json()[0]["id"] == model
     assert client.post(path, json=args).json()["content"] == "hello"
     assert [r["role"] for r in client.get(path).json()] == ["user", "assistant"]

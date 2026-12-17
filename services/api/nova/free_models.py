@@ -19,6 +19,9 @@ PROVIDER_PRIORITY = {
 FREE_PROVIDERS = frozenset(PROVIDER_PRIORITY)
 MAX_FREE_ATTEMPTS = 3
 MODEL_GRANT_TTL = 86400
+# Reasoning models think before answering. Nemotron 3.5 Lightning returned no
+# text at 32 tokens and answered at 256 in a live check on 2026-12-17.
+VERIFY_MAX_TOKENS = 256
 
 # Only standard text chat on these exact IDs is in scope.
 # https://aistudio.google.com/docs/pricing#gemini-3.1-flash-lite
