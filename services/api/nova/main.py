@@ -360,7 +360,7 @@ def ready():
     try:
         with engine.connect() as db:
             if (
-                db.scalar(sql.text("select version_num from alembic_version")) != "0006"
+                db.scalar(sql.text("select version_num from alembic_version")) != "0007"
                 or not cache.ping()
             ):
                 raise RuntimeError()
@@ -389,8 +389,8 @@ def credential_owned(db, user, ident, lock=False):
 
 
 def key_status(provider, project):
-    if provider == "openrouter":
-        return "zero_price_variant"
+    if provider in free_models.ZERO_PRICE_PROVIDERS:
+        return free_models.billing_policy(provider)
     if provider != "gemini":
         return "provider_billing_verification_unavailable"
     if project is None:
@@ -408,7 +408,7 @@ def list_keys(user=Depends(current)):
                    (SELECT MAX(cm.verified) FROM credential_models cm WHERE cm.credential=c.id) AS last_verified
             FROM credentials c JOIN providers p ON p.id=c.provider
             LEFT JOIN google_cloud_links g ON g.credential=c.id AND g.owner=c.owner
-            WHERE c.owner=:owner AND c.provider IN ('groq','gemini','openrouter','cloudflare')
+            WHERE c.owner=:owner AND c.provider IN ('groq','gemini','openrouter','zai','cloudflare')
             ORDER BY c.label,c.id
         """).bindparams(owner=user.id))
         for item in records:
@@ -555,7 +555,7 @@ def test_key(ident: str, user=Depends(current)):
         "models": catalog,
         "verifiable_models": [
             model for model in catalog
-            if status in ("zero_price_variant", "google_project_billing_disabled")
+            if status in ("zero_price_variant", "free_model_price", "google_project_billing_disabled")
             and free_models.classify_free_model(row.provider, model)
         ],
         "billing_status": status,
@@ -801,7 +801,7 @@ def models(credential_id: str | None = None, user=Depends(current)):
             FROM models m JOIN credential_models cm ON cm.model=m.id JOIN credentials c ON c.id=cm.credential
             JOIN providers p ON p.id=c.provider WHERE c.owner=:owner AND p.enabled AND m.available AND m.provider=c.provider
             AND m.pricing='free' AND cm.verified>:cutoff AND (CAST(:key AS text) IS NULL OR c.id=:key)
-            AND (c.provider='openrouter' OR (
+            AND (c.provider IN ('openrouter','zai') OR (
                 c.provider='gemini' AND EXISTS (
                     SELECT 1 FROM google_cloud_links g WHERE g.credential=c.id AND g.owner=c.owner
                     AND NOT g.billing_enabled AND NOT g.billing_account_linked

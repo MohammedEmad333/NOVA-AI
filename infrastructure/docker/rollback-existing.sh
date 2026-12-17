@@ -51,8 +51,16 @@ done
 [[ "$(docker inspect --format '{{.State.Health.Status}}' nova-ai-redis-1)" == healthy ]] || die "Redis is not healthy"
 
 revision=$(docker exec nova-ai-db-1 psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
-[[ "$revision" != 0006 ]] || die "Revision 0006 is active. Follow the documented owner-approved recovery to 0005 before restoring a 0005 image."
-[[ "$revision" == 0005 || "$revision" == 0004 || "$revision" == 0003 ]] || die "Unexpected database revision: $revision"
+previous_count=$(grep -c "^PREVIOUS_DB_REVISION=" "$STATE_FILE" || true)
+if [[ "$previous_count" == 0 ]]; then
+  # State files written before PREVIOUS_DB_REVISION existed always came from 0005 or earlier.
+  [[ "$revision" != 0006 && "$revision" != 0007 ]] || die "Revision $revision is active. Follow the documented owner-approved recovery to 0005 before restoring a 0005 image."
+  [[ "$revision" == 0005 || "$revision" == 0004 || "$revision" == 0003 ]] || die "Unexpected database revision: $revision"
+else
+  PREVIOUS_DB_REVISION=$(value PREVIOUS_DB_REVISION)
+  [[ "$PREVIOUS_DB_REVISION" =~ ^000[3-7]$ ]] || die "Invalid previous database revision in rollback state"
+  [[ "$revision" == "$PREVIOUS_DB_REVISION" ]] || die "Revision $revision is active but the previous release expects $PREVIOUS_DB_REVISION. Follow the documented owner-approved recovery before restoring the previous images."
+fi
 
 cd "$REPO_DIR"
 compose=(docker compose -p nova-ai --env-file "$ENV_FILE" -f compose.yaml -f compose.production.yaml)

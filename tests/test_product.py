@@ -332,7 +332,7 @@ def test_atomic_master_key_rotation(client):
             cipher().decrypt(value[:12], value[12:], aad(owner, "groq", key))
 
 
-@pytest.mark.parametrize("provider,model", [("gemini", "gemini-3.1-flash-lite"), ("openrouter", "nvidia/nemotron-3.5-lightning:free")])
+@pytest.mark.parametrize("provider,model", [("gemini", "gemini-3.1-flash-lite"), ("openrouter", "nvidia/nemotron-3.5-lightning:free"), ("zai", "glm-4.7-flash")])
 @pytest.mark.parametrize(
     "status,expected", [(400, 502), (401, 422), (402, 429), (429, 429), (503, 502), (408, 504)]
 )

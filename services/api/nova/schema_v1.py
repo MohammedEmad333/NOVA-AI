@@ -118,4 +118,5 @@ PROVIDERS = (
     "nvidia",
     "cloudflare",
     "huggingface",
+    "zai",
 )

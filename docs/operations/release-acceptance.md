@@ -48,7 +48,7 @@ This is an operator-run checklist for a controlled direct-production launch. It 
 
 ## C. Provider acceptance (repeat independently for each provider)
 
-Providers: Gemini, Groq, Cerebras, OpenRouter, NVIDIA, Cloudflare Workers AI, Hugging Face.
+Providers: Gemini, Groq, Cerebras, OpenRouter, Z.ai, NVIDIA, Cloudflare Workers AI, Hugging Face.
 
 For each provider:
 

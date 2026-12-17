@@ -82,6 +82,9 @@ class CompatibleAdapter:
             "num_retries": 0,
             "max_tokens": max_tokens,
         }
+        if self.provider == "zai":
+            # No built-in tools are sent: Z.ai bills web search separately.
+            data["extra_body"] = {"thinking": {"type": "disabled"}}
         if self.provider == "openrouter":
             data["extra_body"] = {
                 "provider": {

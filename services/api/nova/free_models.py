@@ -9,7 +9,13 @@ class FreeModel:
     source: str
 
 
-PROVIDER_PRIORITY = {"groq": 10, "gemini": 20, "openrouter": 30, "cloudflare": 40}
+PROVIDER_PRIORITY = {
+    "groq": 10,
+    "gemini": 20,
+    "openrouter": 30,
+    "zai": 35,
+    "cloudflare": 40,
+}
 FREE_PROVIDERS = frozenset(PROVIDER_PRIORITY)
 MAX_FREE_ATTEMPTS = 3
 MODEL_GRANT_TTL = 86400
@@ -26,10 +32,18 @@ OPENROUTER_ENDPOINTS = {
 }
 OPENROUTER_FREE_CHAT_MODELS = frozenset(OPENROUTER_ENDPOINTS)
 
+# Listed as Free in the official pricing table, reviewed on 2026-12-17.
+# Similarly named FlashX and GLM-5.x Flash models are paid and stay excluded.
+# https://docs.z.ai/guides/overview/pricing
+ZAI_FREE_CHAT_MODELS = frozenset({"glm-4.7-flash", "glm-4.5-flash"})
+ZERO_PRICE_PROVIDERS = frozenset({"openrouter", "zai"})
+
 
 def classify_free_model(provider: str, remote_id: str) -> FreeModel | None:
     if provider == "openrouter" and remote_id in OPENROUTER_FREE_CHAT_MODELS:
         return FreeModel("no_billing_required", "openrouter-free-variant")
+    if provider == "zai" and remote_id in ZAI_FREE_CHAT_MODELS:
+        return FreeModel("no_billing_required", "zai-free-model")
     if provider == "gemini" and remote_id in GEMINI_FREE_CHAT_MODELS:
         return FreeModel("project_check_required", "gemini-standard-free-tier")
     return None
@@ -38,13 +52,14 @@ def classify_free_model(provider: str, remote_id: str) -> FreeModel | None:
 def billing_policy(provider: str) -> str:
     return {
         "openrouter": "zero_price_variant",
+        "zai": "free_model_price",
         "gemini": "google_project_verification",
     }.get(provider, "billing_verification_unavailable")
 
 
 def free_provider_metadata(provider: str) -> dict:
     return {
-        "free_supported": provider in ("openrouter", "gemini"),
+        "free_supported": provider in ZERO_PRICE_PROVIDERS or provider == "gemini",
         "free_tier_confirmation_required": False,
         "free_policy": billing_policy(provider),
     }

@@ -77,8 +77,9 @@ def test_free_provider_surface_and_attestation(client, tenant):
     response = client.get("/api/providers")
     assert response.status_code == 200, response.text
     providers = response.json()
-    assert {item["id"] for item in providers} == {"gemini", "groq", "openrouter", "cloudflare"}
-    assert {item["id"] for item in providers if item["free_supported"]} == {"gemini", "openrouter"}
+    assert {item["id"] for item in providers} == {"gemini", "groq", "openrouter", "zai", "cloudflare"}
+    assert {item["id"] for item in providers if item["free_supported"]} == {"gemini", "openrouter", "zai"}
+    assert {item["id"]: item["free_policy"] for item in providers}["zai"] == "free_model_price"
     assert client.post(
         "/api/credentials",
         json={"label": "Paid", "provider": "nvidia", "key": "synthetic"},

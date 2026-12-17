@@ -1,6 +1,6 @@
 # NOVA AI
 
-NOVA AI provides Web and Android chat using the signed-in user’s own provider credentials. It routes among verified free models, with up to three attempts per turn. Users can also choose a verified model manually. OpenRouter uses approved zero-price `:free` variants. Gemini requires a linked Google identity and fresh evidence that the API key belongs to a project with billing disabled and no billing account. Groq and Cloudflare Workers AI support catalog testing. See [provider eligibility and troubleshooting](docs/operations/provider-eligibility.md) and the [release gates](docs/architecture/product.md).
+NOVA AI provides Web and Android chat using the signed-in user’s own provider credentials. It routes among verified free models, with up to three attempts per turn. Users can also choose a verified model manually. OpenRouter uses approved zero-price `:free` variants. Z.ai uses only the GLM Flash text models its pricing lists as free. Gemini requires a linked Google identity and fresh evidence that the API key belongs to a project with billing disabled and no billing account. Groq and Cloudflare Workers AI support catalog testing. See [provider eligibility and troubleshooting](docs/operations/provider-eligibility.md) and the [release gates](docs/architecture/product.md).
 
 | Component | Entry point |
 | --- | --- |

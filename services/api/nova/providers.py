@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from .free_models import classify_free_model
+from .free_models import ZAI_FREE_CHAT_MODELS, classify_free_model
 
 MODEL = re.compile(r"[@a-zA-Z0-9][@a-zA-Z0-9_./:-]{0,179}")
 
@@ -27,6 +27,7 @@ REGISTRY = {
         "https://router.huggingface.co/v1", "https://huggingface.co/api/whoami-v2"
     ),
     "cloudflare": Provider("https://api.cloudflare.com/client/v4/accounts"),
+    "zai": Provider("https://api.z.ai/api/paas/v4"),
 }
 
 
@@ -90,8 +91,13 @@ def model_names(provider, payload):
     if not isinstance(data, list):
         raise ValueError("invalid catalog")
     field = "name" if provider == "cloudflare" else "id"
+    # Z.ai's /models omits its free Flash models (checked with a live key on
+    # 2026-12-17). A successful listing proves the key works, so the reviewed
+    # free IDs are added here and each one is still probed before use.
+    extra = ZAI_FREE_CHAT_MODELS if provider == "zai" else frozenset()
     return sorted(
-        {
+        extra
+        | {
             m[field]
             for m in data
             if isinstance(m, dict)

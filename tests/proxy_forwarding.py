@@ -20,6 +20,7 @@ def main():
     seen = []
     provider_preferences = []
     provider_plugins = []
+    zai_thinking = []
 
     class MockProvider(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -31,6 +32,8 @@ def main():
             if body["model"].endswith(":free"):
                 provider_preferences.append(body.get("provider"))
                 provider_plugins.append(body.get("plugins"))
+            if body["model"] == "glm-4.7-flash":
+                zai_thinking.append((body.get("thinking"), "tools" in body))
             if body.get("stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -130,7 +133,10 @@ def main():
                 expected = []
                 for entry in config["model_list"]:
                     provider = entry["model_name"].split("/")[0]
-                    model = "nvidia/nemotron-3.5-lightning:free" if provider == "openrouter" else "gemini-3.1-flash-lite"
+                    model = {
+                        "openrouter": "nvidia/nemotron-3.5-lightning:free",
+                        "zai": "glm-4.7-flash",
+                    }.get(provider, "gemini-3.1-flash-lite")
                     for stream in (False, True):
                         key = secrets.token_urlsafe(32)
                         expected.append("Bearer " + key)
@@ -143,6 +149,8 @@ def main():
                             "num_retries": 0,
                             "max_tokens": 32,
                         }
+                        if provider == "zai":
+                            payload["extra_body"] = {"thinking": {"type": "disabled"}}
                         if provider == "openrouter":
                             payload["extra_body"] = {
                                 "provider": {
@@ -196,7 +204,8 @@ def main():
                 assert provider_plugins == [
                     [{"id": plugin, "enabled": False} for plugin in ("web", "file-parser", "response-healing")]
                 ] * 2, provider_plugins
-                print("Gemini and OpenRouter forwarded distinct keys in normal and streaming mode; OpenRouter routing restrictions reached the provider.")
+                assert zai_thinking == [({"type": "disabled"}, False)] * 2, zai_thinking
+                print("Gemini, OpenRouter and Z.ai forwarded distinct keys in normal and streaming mode; OpenRouter routing restrictions and Z.ai thinking settings reached the provider.")
                 print(
                     next(
                         line
