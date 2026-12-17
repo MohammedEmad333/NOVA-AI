@@ -37,9 +37,10 @@ jobs:
       - name: Check private package destinations before publishing
         env:
           GH_TOKEN: ${{ github.token }}
+        # The source repository is public. Images must stay private: this step
+        # and the summary step both require private package visibility.
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" = true
           for service in api gateway web; do
             endpoint="users/$GITHUB_REPOSITORY_OWNER/packages/container/nova-ai-$service"
             if gh api "$endpoint" > "$RUNNER_TEMP/package.json" 2>"$RUNNER_TEMP/package-error"; then

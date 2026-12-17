@@ -2,7 +2,7 @@
 
 ## Release identity and constraints
 
-- Repository: MohammedEmad333/NOVA-AI (private).
+- Repository: MohammedEmad333/NOVA-AI (public source; production images stay private).
 - Production branch: main.
 - Production hostname: nova-ai.edubridge.win.
 - Compose project: nova-ai.
