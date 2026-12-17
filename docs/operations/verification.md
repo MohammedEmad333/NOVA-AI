@@ -21,3 +21,4 @@ The x86-64 development run reported 79,656 KiB RSS for a ready API process, 78,2
 - Complete SMTP delivery verification, self-service recovery UI, release signing and device testing. Email verification is recorded and does not currently gate login.
 - Implement incremental upstream streaming, idempotent inference requests and conversation-turn serialization before relying on those semantics. Today the stream is buffered and a replay can create a second billable request.
 - Validate production Caddy configuration, DNS, host capacity and ports using a fresh Yalla preflight. Deployment, DNS and Caddy reload are separate approvals.
+- Remove the temporary `pip-audit` ignores for orjson 3.13.0 (PYSEC-2026-4403 to 4406) in `.github/workflows/foundation.yml` once orjson ships a fixed release, then pin it in `services/ai-router/requirements.txt` and rebuild the gateway image.
