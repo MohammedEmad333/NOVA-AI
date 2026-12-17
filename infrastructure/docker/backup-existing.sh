@@ -28,7 +28,7 @@ sudo -u ubuntu -H git -C "$REPO_DIR" fetch --quiet origin main
 
 revision=$(docker exec "$DB_CONTAINER" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
 case "$revision" in
-  0003|0004|0005|0006) ;;
+  0003|0004|0005|0006|0007) ;;
   *) die "Unexpected database migration revision: $revision" ;;
 esac
 

@@ -195,4 +195,4 @@ jobs:
           docker compose exec -T db pg_dump -Fc -U nova nova > "$RUNNER_TEMP/nova.dump"
           docker compose exec -T db createdb -U nova rehearsal
           docker compose exec -T db pg_restore --exit-on-error -U nova -d rehearsal < "$RUNNER_TEMP/nova.dump"
-          test "$(docker compose exec -T db psql -U nova -d rehearsal -Atc 'SELECT version_num FROM alembic_version')" = '0006'
+          test "$(docker compose exec -T db psql -U nova -d rehearsal -Atc 'SELECT version_num FROM alembic_version')" = '0007'

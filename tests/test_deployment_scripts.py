@@ -63,6 +63,14 @@ def test_rollback_keeps_database_schema_and_restores_service_specific_tags():
     assert "docker system prune" not in source
 
 
+def test_rollback_requires_the_recorded_previous_database_revision():
+    upgrade = (ROOT / "infrastructure/docker/upgrade-existing.sh").read_text()
+    source = ROLLBACK.read_text()
+    assert "printf 'PREVIOUS_DB_REVISION=%s\\n' \"$db_revision\"" in upgrade
+    assert 'echo "DATABASE_REVISION=0007"' in upgrade
+    assert '[[ "$revision" == "$PREVIOUS_DB_REVISION" ]]' in source
+
+
 def test_env_update_helper_is_atomic_and_preserves_existing_values(tmp_path):
     helper = ROOT / "infrastructure/docker/update-env-values.py"
     env_file = tmp_path / ".env"

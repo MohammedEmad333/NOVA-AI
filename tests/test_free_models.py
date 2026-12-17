@@ -26,6 +26,29 @@ def test_models_must_be_explicitly_approved():
     assert (
         classify_free_model("openrouter", "nvidia/nemotron-3.5-embed-1b:free") is None
     )
+    for model in ("glm-4.7-flash", "glm-4.5-flash"):
+        assert classify_free_model("zai", model).kind == "no_billing_required"
+    # Paid look-alikes and the vision model stay out of scope.
+    for model in ("glm-4.7-flashx", "glm-5.3-flash", "glm-5.3-flashx", "glm-4.6v-flash", "GLM-4.7-Flash"):
+        assert classify_free_model("zai", model) is None
+    assert classify_free_model("openrouter", "glm-4.7-flash") is None
+
+
+def test_zai_requests_send_no_tools_and_disable_thinking():
+    from nova.gateway import adapters
+
+    payload = adapters["zai"].payload("synthetic", "glm-4.7-flash", [{"role": "user", "content": "hi"}])
+    assert payload["model"] == "zai/glm-4.7-flash"
+    assert payload["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert "tools" not in payload and "tool_choice" not in payload
+    with pytest.raises(HTTPException, match="model_not_free"):
+        adapters["zai"].payload("synthetic", "glm-4.7-flashx", [])
+
+
+def test_zai_policy_needs_no_billing_link():
+    from types import SimpleNamespace
+
+    assert eligibility.require_billable_policy(None, SimpleNamespace(provider="zai")) is None
 
 
 def test_auto_attempt_count_is_three():

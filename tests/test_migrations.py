@@ -41,6 +41,9 @@ def test_existing_history_survives_upgrade_downgrade_and_reupgrade(monkeypatch):
                     assert db.scalar(sa.text("SELECT to_regclass('public.google_cloud_links')")) == (
                         "google_cloud_links" if revision == "head" else None
                     )
+                    assert db.scalar(sa.text("SELECT count(*) FROM providers WHERE id='zai'")) == (
+                        1 if revision == "head" else 0
+                    )
                     if revision in ("0005", "head"):
                         assert db.exec_driver_sql(
                             "SELECT provider,model FROM messages"

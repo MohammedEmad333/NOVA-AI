@@ -58,7 +58,7 @@ def project_is_free(result):
 
 
 def require_billable_policy(db, credential):
-    if credential.provider == "openrouter":
+    if credential.provider in free_models.ZERO_PRICE_PROVIDERS:
         return None
     if credential.provider != "gemini":
         deny(credential.provider, "provider_billing_verification_unavailable")

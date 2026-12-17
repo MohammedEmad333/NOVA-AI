@@ -228,6 +228,12 @@ Schema 0006 is required by the new API. It adds encrypted Google links and a cre
 
 Keep Google OAuth unconfigured until the owner accepts the provider policy and verifies the exact HTTPS OAuth callback. For an approved Google rollout, add the OAuth configuration to the protected environment before creating the verified off-host backup. Keep request-query logging disabled at Caddy, ingress, API and Discovery. Validate Google setup using the [provider guide](../operations/provider-eligibility.md). No changes to existing registration, proxy, PostgreSQL or Redis configuration are required.
 
+### Z.ai provider and schema 0007
+
+Schema 0007 registers Z.ai as a disabled provider. It changes no existing rows. An administrator enables Z.ai only after staging verification with a live key. The upgrade script now records `PREVIOUS_DB_REVISION` in the rollback state. Rollback requires the database to be at that revision, so it refuses to restore older images while a newer schema is active.
+
+To return from 0007 to a 0006 release, stop writes, then run `alembic downgrade 0006` with the new migrate image, as in the 0006 procedure below. The downgrade removes the Z.ai provider row only if no credential or model references it. A retained row is ignored by 0006 code. Then run the application rollback with the pre-upgrade state file.
+
 ### Recovery from 0006 to the previous 0005 release
 
 1. Rehearse against the encrypted backup restored to an isolated database. Confirm that the previous API release expects 0005 and that 0006 downgrade drops only Google link storage and its constraint. Retain the recovery key and a separate current off-host backup to preserve the new encrypted links if needed.

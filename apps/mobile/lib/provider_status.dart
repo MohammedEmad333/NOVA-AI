@@ -2,6 +2,7 @@ const providerNames = {
   'groq': 'Groq',
   'gemini': 'Google Gemini',
   'openrouter': 'OpenRouter',
+  'zai': 'Z.ai (GLM)',
   'cloudflare': 'Cloudflare Workers AI',
 };
 
@@ -10,6 +11,10 @@ String providerStatus(String code, bool ar) {
     'zero_price_variant' => (
       'Only approved zero-price :free models can be verified.',
       'يُتاح التحقق فقط من النماذج المعتمدة ذات السعر الصفري واللاحقة :free.',
+    ),
+    'free_model_price' => (
+      'Only reviewed models that the provider lists as free can be verified.',
+      'يُتاح التحقق فقط من النماذج المعتمدة التي يدرجها المزوّد كمجانية.',
     ),
     'google_project_verification' || 'provider_billing_verification_required' => (
       'Link Google to check the API key’s project and billing.',

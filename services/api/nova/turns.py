@@ -101,11 +101,11 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
             JOIN providers p ON p.id=c.provider
             WHERE c.owner=:owner AND m.provider=c.provider
             AND m.pricing='free'
-            AND c.provider IN ('gemini','openrouter')
+            AND c.provider IN ('gemini','openrouter','zai')
             AND (CAST(:credential AS text) IS NULL OR c.id=:credential)
             AND (CAST(:model AS text) IS NULL OR m.id=:model)
             ORDER BY CASE c.provider WHEN 'groq' THEN 10 WHEN 'gemini' THEN 20
-            WHEN 'openrouter' THEN 30 ELSE 99 END,cm.verified DESC,m.remote_id,c.id"""
+            WHEN 'openrouter' THEN 30 WHEN 'zai' THEN 35 ELSE 99 END,cm.verified DESC,m.remote_id,c.id"""
         )
         rows = (
             db.execute(

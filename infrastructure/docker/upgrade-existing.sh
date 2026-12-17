@@ -149,7 +149,7 @@ done
 
 db_revision=$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
 case "$db_revision" in
-  0005|0006) ;;
+  0005|0006|0007) ;;
   *) die "Unexpected database revision: $db_revision" ;;
 esac
 
@@ -199,6 +199,7 @@ mail_image=$(service_image mail)
 migrate_image=$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["migrate"]["image"])')
 {
   printf 'PREVIOUS_TAG=%s\n' "$previous_tag"
+  printf 'PREVIOUS_DB_REVISION=%s\n' "$db_revision"
   printf 'API_IMAGE=%s\n' "$api_image"
   printf 'WEB_IMAGE=%s\n' "$web_image"
   printf 'GATEWAY_IMAGE=%s\n' "$gateway_image"
@@ -243,11 +244,12 @@ env NOVA_IMAGE_TAG="$TARGET_SHA" NOVA_API_IMAGE_TAG="$TARGET_SHA" NOVA_MIGRATE_I
 
 log "APPLY ADDITIVE DATABASE MIGRATIONS"
 db_revision=$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
-if [[ "$db_revision" != 0006 ]]; then
+if [[ "$db_revision" != 0007 ]]; then
   env DOCKER_CONFIG="$DOCKER_CONFIG_DIR" NOVA_IMAGE_TAG="$TARGET_SHA" NOVA_MIGRATE_IMAGE_TAG="$TARGET_SHA" "${compose[@]}" run --rm --no-deps --pull never migrate alembic upgrade head
 fi
 db_revision=$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')
-[[ "$db_revision" == 0006 ]] || die "Database migration did not reach 0006"
+[[ "$db_revision" == 0007 ]] || die "Database migration did not reach 0007"
+[[ "$(docker exec "$db_id" psql -U nova -d nova -Atc "SELECT count(*) FROM providers WHERE id='zai'")" == 1 ]] || die "Z.ai provider registration missing"
 columns=$(docker exec "$db_id" psql -U nova -d nova -Atc "SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema='public' AND ((table_name='credentials' AND column_name='free_tier_confirmed') OR (table_name='messages' AND column_name IN ('provider','model'))) ORDER BY 1")
 [[ "$(docker exec "$db_id" psql -U nova -d nova -Atc "SELECT COALESCE(has_table_privilege('nova_runtime', to_regclass('public.google_cloud_links'), 'SELECT,INSERT,UPDATE,DELETE'), false)")" == t ]] || die "Google link migration or runtime grants missing"
 expected_columns=$(printf '%s\n' credentials.free_tier_confirmed messages.model messages.provider)
@@ -277,7 +279,7 @@ done
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$(container_id gateway)")" == healthy ]] || die "Gateway is not healthy"
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$(container_id api)")" == healthy ]] || die "API is not healthy"
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$(container_id web)")" == healthy ]] || die "Web is not healthy"
-[[ "$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')" == 0006 ]] || die "Database revision changed unexpectedly"
+[[ "$(docker exec "$db_id" psql -U nova -d nova -Atc 'SELECT version_num FROM alembic_version')" == 0007 ]] || die "Database revision changed unexpectedly"
 curl --fail --silent --show-error http://127.0.0.1:8201/api/health/ready >/dev/null
 curl --fail --silent --show-error --output /dev/null http://127.0.0.1:8200/
 
@@ -286,6 +288,6 @@ log "NOVA AI UPGRADE COMPLETE"
 "${compose[@]}" ps
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' "$(container_id api)" "$(container_id web)" "$(container_id gateway)"
 echo "APP_RELEASE=$TARGET_SHA"
-echo "DATABASE_REVISION=0006"
+echo "DATABASE_REVISION=0007"
 echo "ROLLBACK_STATE=$STATE_FILE"
 echo "No database volume, Redis, ingress, Caddy or unrelated Compose project was modified."

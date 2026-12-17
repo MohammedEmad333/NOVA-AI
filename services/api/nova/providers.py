@@ -27,6 +27,7 @@ REGISTRY = {
         "https://router.huggingface.co/v1", "https://huggingface.co/api/whoami-v2"
     ),
     "cloudflare": Provider("https://api.cloudflare.com/client/v4/accounts"),
+    "zai": Provider("https://api.z.ai/api/paas/v4"),
 }
 
 

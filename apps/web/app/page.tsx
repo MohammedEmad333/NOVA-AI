@@ -12,6 +12,7 @@ const PROVIDER_KEY_URLS: Record<string, string> = {
   gemini: "https://aistudio.google.com/app/apikey",
   groq: "https://console.groq.com/keys",
   openrouter: "https://openrouter.ai/settings/keys",
+  zai: "https://z.ai/manage-apikey/apikey-list",
   cloudflare: "https://dash.cloudflare.com/profile/api-tokens",
 };
 export default function Home() {

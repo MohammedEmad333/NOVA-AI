@@ -1,9 +1,10 @@
 export const providerNames: Record<string, string> = {
-  groq: "Groq", gemini: "Google Gemini", openrouter: "OpenRouter", cloudflare: "Cloudflare Workers AI",
+  groq: "Groq", gemini: "Google Gemini", openrouter: "OpenRouter", zai: "Z.ai (GLM)", cloudflare: "Cloudflare Workers AI",
 };
 
 const labels: Record<string, [string, string]> = {
   zero_price_variant: ["Only approved zero-price :free models can be verified.", "يُتاح التحقق فقط من النماذج المعتمدة ذات السعر الصفري واللاحقة :free."],
+  free_model_price: ["Only reviewed models that the provider lists as free can be verified.", "يُتاح التحقق فقط من النماذج المعتمدة التي يدرجها المزوّد كمجانية."],
   google_project_verification: ["Link Google to check the API key’s project and billing.", "اربط Google للتحقق من مشروع مفتاح API وحالة الفوترة."],
   provider_billing_verification_required: ["Link your Google account before verifying a model.", "اربط حساب Google قبل التحقق من النموذج."],
   provider_billing_verification_unavailable: ["NOVA could not establish free-only billing eligibility.", "تعذّر على NOVA إثبات أهلية الاستخدام المجاني فقط."],
