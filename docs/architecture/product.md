@@ -5,7 +5,7 @@ PR #2 builds on the foundation branch. The foundation's synchronous chat endpoin
 | Priority | Foundation finding | Product change |
 | --- | --- | --- |
 | Critical | The application role could write administrator privileges and initial provisioning relied on manual SQL | Migration 0002 restricts runtime role-column privileges. A migration-owner command atomically claims a permanent singleton before promoting a verified user. |
-| Critical | A global catalog implied access without verifying the user's key | Discovery returns candidates. An explicit 32-output-token probe with that credential grants access to an individual provider/model for 24 hours. Key replacement clears grants. |
+| Critical | A global catalog implied access without verifying the user's key | Discovery returns candidates. An explicit 256-output-token probe with that credential grants access to an individual provider/model for 24 hours. Key replacement clears grants. |
 | Critical | The API had direct egress | The API joins only private data and gateway networks. Ingress publishes the localhost API port. A discovery relay chooses from fixed HTTPS endpoints and LiteLLM handles inference. The mail worker handles SMTP. |
 | High | SSE buffered the full reply, and simultaneous submissions could race | A durable turn reservation precedes inference. Async HTTP reads yield ordered text deltas. Disconnect closes the upstream request, persists received text and records the outcome. |
 | High | Unverified email could sign in, including existing sessions | Registration defaults closed. Email confirmation sets the final password. Existing sessions require a verified, active owner. Durable mail jobs support verification and password recovery. |
@@ -13,7 +13,7 @@ PR #2 builds on the foundation branch. The foundation's synchronous chat endpoin
 
 ## Model discovery
 
-Users can save credentials for OpenRouter, Google Gemini, Groq and Cloudflare Workers AI. Test retrieves the provider catalog and shows account eligibility where verifiable. Verification sends an explicit 32-output-token chat probe after all billing checks pass. Only enabled, available models with a fresh credential-specific grant (24 hours) can serve chat. Replacing a key clears its grants and Google link.
+Users can save credentials for OpenRouter, Google Gemini, Groq and Cloudflare Workers AI. Test retrieves the provider catalog and shows account eligibility where verifiable. Verification sends an explicit 256-output-token chat probe, enough for reasoning models to answer after all billing checks pass. Only enabled, available models with a fresh credential-specific grant (24 hours) can serve chat. Replacing a key clears its grants and Google link.
 
 OpenRouter requires an approved text chat ID and current zero-price metadata. Gemini requires an approved standard text model and fresh Google Cloud verification of the key, project and unlinked billing status. Groq and Cloudflare discovery cannot authorize a model probe. See [ADR 0005](../adr/0005-provider-specific-free-tier-billing-verification.md) and the [provider matrix](../operations/provider-eligibility.md).
 

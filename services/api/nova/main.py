@@ -745,7 +745,8 @@ def verify_model(ident: str, body: Candidate, user=Depends(current)):
     eligibility.require_catalog_model(row, impl, secret, body.model)
     billing = eligibility.require_free_project(link, row, secret)
     impl.infer(
-        secret, body.model, [{"role": "user", "content": "Reply OK"}], max_tokens=32
+        secret, body.model, [{"role": "user", "content": "Reply OK"}],
+        max_tokens=free_models.VERIFY_MAX_TOKENS,
     )
     with engine.begin() as db:
         current_key = db.execute(
