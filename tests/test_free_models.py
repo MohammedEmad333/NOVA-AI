@@ -45,6 +45,19 @@ def test_zai_requests_send_no_tools_and_disable_thinking():
         adapters["zai"].payload("synthetic", "glm-4.7-flashx", [])
 
 
+def test_zai_catalog_adds_reviewed_free_models_missing_from_listing():
+    from nova.providers import model_names
+
+    # Shape returned by the live endpoint: free Flash models are not listed.
+    live = {"object": "list", "data": [{"id": "glm-5.3-flash"}, {"id": "glm-5.3-flashx"}]}
+    assert model_names("zai", live) == [
+        "glm-4.5-flash", "glm-4.7-flash", "glm-5.3-flash", "glm-5.3-flashx"
+    ]
+    assert "glm-4.7-flash" not in model_names("groq", live)
+    with pytest.raises(KeyError):
+        model_names("zai", {"error": "denied"})
+
+
 def test_zai_policy_needs_no_billing_link():
     from types import SimpleNamespace
 
