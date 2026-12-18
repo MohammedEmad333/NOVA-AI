@@ -105,7 +105,12 @@ BACKUP_FILE=$(realpath -e "$BACKUP_FILE")
 backup_age=$(( $(date +%s) - $(stat -c %Y "$BACKUP_FILE") ))
 (( backup_age >= 0 && backup_age <= 86400 )) || die "Backup is older than 24 hours; create a fresh backup immediately before upgrade"
 printf '%s  %s\n' "$BACKUP_SHA" "$BACKUP_FILE" | sha256sum --check --status || die "Encrypted backup checksum mismatch"
-gpg --list-packets "$BACKUP_FILE" >/dev/null 2>&1 || die "Backup is not a readable GPG packet"
+# Without the passphrase gpg cannot decrypt, so --list-packets always exits non-zero on a
+# symmetric backup. Check the packet headers it prints; the passphrase-verified decrypt below
+# checks the contents.
+backup_packets=$(gpg --batch --pinentry-mode cancel --list-packets "$BACKUP_FILE" 2>/dev/null || true)
+grep -q '^:symkey enc packet:' <<<"$backup_packets" || die "Backup is not a passphrase-encrypted GPG file"
+grep -Eq '^:(encrypted data|aead encrypted) packet:' <<<"$backup_packets" || die "Backup is not a passphrase-encrypted GPG file"
 
 log "CONFIRM OFF-HOST BACKUP"
 echo "Compare the downloaded file's SHA-256 with:"

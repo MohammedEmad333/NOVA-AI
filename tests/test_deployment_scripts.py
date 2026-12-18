@@ -33,7 +33,8 @@ def test_upgrade_requires_fresh_offhost_verified_backup_and_is_scoped():
     assert "backup_age >= 0 && backup_age <= 86400" in source
     assert "BACKUP VERIFIED OFF-HOST" in source
     assert "sha256sum --check" in source
-    assert "gpg --list-packets" in source
+    assert "gpg --batch --pinentry-mode cancel --list-packets" in source
+    assert "^:symkey enc packet:" in source
     assert "gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --decrypt" in source
     assert "pg_restore --list <" in source
     assert "cmp -s" in source
