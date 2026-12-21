@@ -621,7 +621,7 @@ def finish_google_link(req: Request, fields=Depends(google_callback_fields)):
         expected = google_billing.redirect_uri(origin)
         host = req.headers.get("host")
         if host == "api:8000":
-            # The fixed ingress proxy rewrites Host. Caddy sets X-Forwarded-Host.
+            # The fixed ingress proxy rewrites Host and sets X-Forwarded-Host to the public host.
             host = req.headers.get("x-forwarded-host")
         if req.url.path != urlsplit(expected).path or host != urlsplit(expected).netloc:
             raise google_billing.GoogleCloudError("google_cloud_redirect_invalid")
