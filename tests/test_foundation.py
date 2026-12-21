@@ -245,7 +245,7 @@ def test_inference(client, tenant, monkeypatch):
     assert client.post(path, json=args).json()["content"] == "hello"
     assert [r["role"] for r in client.get(path).json()] == ["user", "assistant"]
     assert client.get(path + "?offset=1&limit=1").json()[0]["content"] == "hello"
-    for code, expected in [(401, 422), (429, 429), (503, 502)]:
+    for code, expected in [(401, 422), (429, 429), (503, 503)]:
         result = client.post(path, json=args)
         assert result.status_code == expected and raw not in result.text
     code = 200

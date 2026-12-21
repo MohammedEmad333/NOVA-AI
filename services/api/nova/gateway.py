@@ -22,6 +22,11 @@ class Adapter(Protocol):
     ) -> tuple[str, int | None, int | None]: ...
 
 
+# Provider failures go out as 503, not 502/504: Cloudflare replaces origin 502 and 504
+# responses with its own error page, so the client would lose the JSON error code.
+UPSTREAM_FAILURE = 503
+
+
 def quota_headers(headers):
     retry_after = headers.get("retry-after")
     if not retry_after or len(retry_after) > 64:
@@ -52,9 +57,9 @@ def request(method, url, **kw):
         response.raise_for_status()
         return response.json()
     except httpx.TimeoutException:
-        raise HTTPException(504, "provider_timeout") from None
+        raise HTTPException(UPSTREAM_FAILURE, "provider_timeout") from None
     except (httpx.HTTPError, ValueError):
-        raise HTTPException(502, "provider_unavailable") from None
+        raise HTTPException(UPSTREAM_FAILURE, "provider_unavailable") from None
 
 
 def discovery_request(path, payload):
@@ -157,7 +162,7 @@ class CompatibleAdapter:
                         yield piece or "", data.get("usage") or {}
                     raise ValueError("incomplete stream")
         except (httpx.TimeoutException, TimeoutError):
-            raise HTTPException(504, "provider_timeout") from None
+            raise HTTPException(UPSTREAM_FAILURE, "provider_timeout") from None
         except (
             httpx.HTTPError,
             ValueError,
@@ -166,14 +171,14 @@ class CompatibleAdapter:
             AttributeError,
             TypeError,
         ):
-            raise HTTPException(502, "provider_unavailable") from None
+            raise HTTPException(UPSTREAM_FAILURE, "provider_unavailable") from None
 
     def catalog(self, key):
         data = discovery_request("/catalog/" + self.provider, {"key": key})
         try:
             return [item["id"] for item in data["data"] if isinstance(item["id"], str)]
         except (KeyError, TypeError):
-            raise HTTPException(502, "provider_invalid_response") from None
+            raise HTTPException(UPSTREAM_FAILURE, "provider_invalid_response") from None
 
     def infer(self, key, model, messages, max_tokens=1024):
         data = request(
@@ -195,7 +200,7 @@ class CompatibleAdapter:
                 raise ValueError()
             return content, *counts
         except (IndexError, TypeError, KeyError, ValueError, AttributeError):
-            raise HTTPException(502, "provider_invalid_response") from None
+            raise HTTPException(UPSTREAM_FAILURE, "provider_invalid_response") from None
 
 
 adapters: dict[str, Adapter] = {name: CompatibleAdapter(name) for name in REGISTRY}
