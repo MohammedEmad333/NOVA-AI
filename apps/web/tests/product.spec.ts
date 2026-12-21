@@ -32,6 +32,7 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  await page.getByRole('button',{name:'Create an account'}).click();await page.getByLabel('Email',{exact:true}).fill('user@example.invalid');await page.getByLabel('Password (12 characters minimum)').fill('test-password-example');
  await page.getByRole('button',{name:'Register',exact:true}).click();await expect(page.getByRole('status').last()).toContainText('Check your email');
  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+ await page.getByRole('button',{name:'Open menu'}).click();
  await page.getByRole('button',{name:'Keys & account'}).click();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  const providerLinks:Record<string,string>={
@@ -52,11 +53,13 @@ test('account, credential controls, incremental chat and RTL history',async({pag
  await expect(page.getByText(/Catalog only/)).toBeVisible();
  await page.locator('#provider-select').selectOption('openrouter');
  await page.getByLabel('Label',{exact:true}).fill('Personal');await page.getByLabel(/New API key/).fill('synthetic');await page.getByRole('button',{name:'Save key'}).click();
- await page.getByRole('button',{name:'Test',exact:true}).click();await page.getByRole('button',{name:/Verify model ·/}).click();await page.getByRole('button',{name:'Chat',exact:true}).click();
+ await page.getByRole('button',{name:'Test',exact:true}).click();await page.getByRole('button',{name:/Verify model ·/}).click();await page.getByRole('button',{name:'Back to chat'}).click();
  await page.getByLabel('Message',{exact:true}).fill('Hello');await page.getByLabel('Message',{exact:true}).press('Enter');await expect(page.locator('.partial')).toHaveText('First chunk');finish();
  await expect(page.getByText(/fallback attempts: 1/)).toBeVisible();
  await expect(page.getByRole('button',{name:'Copy',exact:true})).toBeVisible();
- await page.getByRole('button',{name:'New conversation'}).click();await page.getByRole('navigation').getByRole('button',{name:'Hello'}).click();await expect(page.locator('.bubble.assistant')).toContainText('First chunk arrived');
+ await page.getByRole('button',{name:'Open menu'}).click();await page.getByRole('button',{name:'New conversation'}).click();
+ await page.getByRole('button',{name:'Open menu'}).click();await page.getByRole('navigation').getByRole('button',{name:'Hello'}).click();await expect(page.locator('.bubble.assistant')).toContainText('First chunk arrived');
+ await page.getByRole('button',{name:'Open menu'}).click();await page.getByRole('button',{name:'Change theme'}).click();await expect(page.locator('main.nova')).toHaveClass(/dark/);
  await page.getByRole('button',{name:'العربية'}).click();await expect(page.locator('html')).toHaveAttribute('dir','rtl');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.getByRole('button',{name:'المفاتيح والحساب'}).click();
