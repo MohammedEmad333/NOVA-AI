@@ -1,5 +1,6 @@
 """Server-owned free inference policy and reviewed model identifiers."""
 
+import os
 from dataclasses import dataclass
 
 
@@ -18,7 +19,21 @@ PROVIDER_PRIORITY = {
 }
 FREE_PROVIDERS = frozenset(PROVIDER_PRIORITY)
 MAX_FREE_ATTEMPTS = 3
-MODEL_GRANT_TTL = 86400
+
+
+def grant_days(value):
+    """Days a model verification stays fresh: NOVA_MODEL_GRANT_DAYS, default 7, 1 to 30."""
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        return 7
+    return min(max(days, 1), 30)
+
+
+# Freshness only orders candidates and labels status. Every turn still re-checks the
+# free allowlist, local pricing, the live provider catalog and Google billing, and an
+# expired grant is renewed by the turn's own successful reply (re-verified in chat).
+MODEL_GRANT_TTL = grant_days(os.environ.get("NOVA_MODEL_GRANT_DAYS", "7")) * 86400
 # Reasoning models think before answering. Nemotron 3.5 Lightning returned no
 # text at 32 tokens and answered at 256 in a live check on 2026-12-17.
 VERIFY_MAX_TOKENS = 256

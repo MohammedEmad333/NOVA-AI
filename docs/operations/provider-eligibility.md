@@ -32,5 +32,5 @@ Use an OpenRouter workspace dedicated to free inference if it has upstream BYOK 
 - **Billing verification unavailable.** Check whether the project and the OAuth token permit both API Keys Lookup and Cloud Billing read access. Check consent, revocation and Google service availability. For Groq and Cloudflare this state is expected even if catalog testing succeeds.
 - **Google project changed or billing linked.** Check the exact API key’s project in Google Cloud. Use a dedicated unbilled project, then relink and reverify. A link to an inactive billing account still blocks NOVA.
 - **Credential rejected.** Replace the key, then run Test and Verify again. Changing a Gemini key removes its Google link.
-- **Verification expired.** Grants last 24 hours. A fresh grant still needs current policy and catalog checks.
+- **Verification expired.** Grants stay fresh for 7 days (`NOVA_MODEL_GRANT_DAYS`, 1–30) and renew on every successful reply. An expired grant is re-verified by the next chat turn, which still runs the current policy, catalog and billing checks.
 - **No eligible free model or free capacity exhausted.** Verify an eligible model or wait for provider quota to reset. Redis failure stops automatic routing. A partial response is saved without retry after text arrives.

@@ -87,6 +87,7 @@ services:
       GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
       NOVA_MASTER_KEY: ${NOVA_MASTER_KEY:?set NOVA_MASTER_KEY}
       GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
+      NOVA_MODEL_GRANT_DAYS: ${NOVA_MODEL_GRANT_DAYS:-7}
     healthcheck:
       test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/ready',timeout=3)"]
       interval: 15s

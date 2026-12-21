@@ -17,7 +17,7 @@ Terms are listed alphabetically and should be used consistently in code, UI and 
 - **Google Cloud link:** A tenant-bound encrypted OAuth refresh token and project number used for fresh billing checks.
 - **Inference:** Processing a prompt with a remote AI model and returning generated output.
 - **Model catalog:** Provider models discovered for a particular credential. Each eligible model requires a separate verification grant.
-- **Model verification grant:** A 24-hour credential/model record created after an eligible model responds to a short probe.
+- **Model verification grant:** A credential/model record created after an eligible model responds to a short probe. It is fresh for 7 days by default (`NOVA_MODEL_GRANT_DAYS`, 1–30), every successful reply renews it, and an expired grant is re-verified by the next chat turn.
 - **Model verification probe:** A bounded, explicit inference request using the selected user's provider credential to prove that a model can return a usable response.
 - **Provider:** External AI service such as Gemini, Groq, Cerebras, OpenRouter, NVIDIA, Cloudflare Workers AI or Hugging Face.
 - **Runtime database role:** Restricted PostgreSQL account used by the API and mail worker; it cannot claim administrator bootstrap privileges.
