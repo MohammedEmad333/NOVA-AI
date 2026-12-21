@@ -879,6 +879,9 @@ h2 {
 .toast.show {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+/* The toast never blocks the controls under it; only its close button takes clicks. */
+.nova .toast.show button {
   pointer-events: auto;
 }
 .toast .status-message {
