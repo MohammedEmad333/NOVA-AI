@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import eligibility, free_models
 from . import schema_v1 as s
+from .gateway import UPSTREAM_FAILURE
 from .security import digest, unseal
 
 
@@ -502,7 +503,7 @@ def streamed(engine, turn):
                             if piece:
                                 length += len(piece)
                                 if length > 100000:
-                                    raise HTTPException(502, "output_limit")
+                                    raise HTTPException(UPSTREAM_FAILURE, "output_limit")
                                 parts.append(piece)
                                 sent_any = True
                                 yield event("delta", {"text": piece})
@@ -641,6 +642,6 @@ def buffered(engine, turn):
                 raise HTTPException(exc.status_code, status) from None
             except Exception:
                 status = "provider_unavailable"
-                raise HTTPException(502, "provider_unavailable") from None
+                raise HTTPException(UPSTREAM_FAILURE, "provider_unavailable") from None
     finally:
         finish(engine, turn, answer, status, usage)

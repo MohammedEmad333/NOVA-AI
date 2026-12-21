@@ -334,7 +334,7 @@ def test_atomic_master_key_rotation(client):
 
 @pytest.mark.parametrize("provider,model", [("gemini", "gemini-3.1-flash-lite"), ("openrouter", "nvidia/nemotron-3.5-lightning:free"), ("zai", "glm-4.7-flash")])
 @pytest.mark.parametrize(
-    "status,expected", [(400, 502), (401, 422), (402, 429), (429, 429), (503, 502), (408, 504)]
+    "status,expected", [(400, 503), (401, 422), (402, 429), (429, 429), (503, 503), (408, 503)]
 )
 def test_provider_failure_matrix(provider, model, status, expected, monkeypatch):
     raw = ("a" * 32 + ":" if provider == "cloudflare" else "") + secrets.token_urlsafe(
@@ -402,3 +402,15 @@ def test_runtime_role_has_product_table_privileges():
             "SELECT has_table_privilege('nova_runtime','google_cloud_links','TRUNCATE,REFERENCES,TRIGGER')"
         ))
         assert all(row.can_use for row in rows)
+
+
+def test_client_facing_errors_avoid_502_and_504():
+    # Cloudflare replaces origin 502/504 bodies with its own page, hiding the error code.
+    import re
+    from pathlib import Path
+
+    package = Path(__file__).resolve().parents[1] / "services/api/nova"
+    for path in package.glob("*.py"):
+        if path.name == "discovery.py":  # internal service, reached only by the API
+            continue
+        assert not re.search(r"HTTPException\(\s*50[24]\b", path.read_text()), path.name

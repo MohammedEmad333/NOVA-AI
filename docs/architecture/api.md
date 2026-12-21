@@ -15,7 +15,7 @@ Send JSON and X-Nova-Request: 1 on mutations. Browser requests must originate fr
 | /api/admin/* | Enumerate users, enable/disable ordinary accounts, configure providers and models, list audit events and aggregate usage |
 | /api/health/live and /api/health/ready | Process liveness and database migration/Redis readiness |
 
-Collection offsets start at zero. Messages default to 50 per page with a maximum of 100. POST messages?stream=true requires request_id and emits delta events followed by done or error. Revision 0002 streams incremental deltas. See [the product protocol](product.md). Missing or foreign-owned credentials return the same 404. Rejected keys return 422, quota/rate errors 429, unavailable upstreams 502 and disabled providers/models 409.
+Collection offsets start at zero. Messages default to 50 per page with a maximum of 100. POST messages?stream=true requires request_id and emits delta events followed by done or error. Revision 0002 streams incremental deltas. See [the product protocol](product.md). Missing or foreign-owned credentials return the same 404. Rejected keys return 422, quota/rate errors 429, unavailable, timed-out or invalid upstreams 503 (never 502/504, which Cloudflare replaces with its own page) and disabled providers/models 409.
 
 ## Billing and routing errors
 
