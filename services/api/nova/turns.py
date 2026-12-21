@@ -27,6 +27,7 @@ class Candidate:
     remote: str
     credential: object
     adapter: object
+    expired: bool = False
 
 
 @dataclass
@@ -134,10 +135,8 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
                 rejected = "provider_unavailable"
                 eligibility.log_rejection(row["provider"], rejected)
                 continue
-            if row["verified"] <= stamp - free_models.MODEL_GRANT_TTL:
-                rejected = "model_verification_expired"
-                eligibility.log_rejection(row["provider"], rejected)
-                continue
+            # An expired grant stays usable: this turn re-verifies it and renews it on success.
+            expired = row["verified"] <= stamp - free_models.MODEL_GRANT_TTL
             if automatic:
                 try:
                     cooling = (
@@ -176,10 +175,13 @@ def reserve(engine, owner, conversation, body, owned, adapter, limit, cache):
                     remote=row["remote_id"],
                     credential=credential,
                     adapter=impl,
+                    expired=expired,
                 )
             )
 
         if automatic:
+            # Within each provider, prefer models verified inside the freshness window.
+            eligible.sort(key=lambda item: item.expired)
             ordered = []
             for provider in free_models.PROVIDER_PRIORITY:
                 candidate = next(
@@ -284,8 +286,6 @@ def prepare_attempt(engine, candidate):
         ).first()
         if not grant or grant.sealed != key.sealed:
             eligibility.deny(key.provider, "free_model_unavailable")
-        if grant.verified <= time.time() - free_models.MODEL_GRANT_TTL:
-            eligibility.deny(key.provider, "model_verification_expired")
         if not grant.available or not grant.enabled:
             eligibility.deny(key.provider, "provider_unavailable")
         if grant.pricing != "free" or grant.remote_id != candidate.remote:
@@ -404,12 +404,16 @@ def finish(engine, turn, answer, status, usage, streamed=False):
                     created=int(time.time()),
                 )
             )
-        if streamed and status == "ok":
+        if status == "ok":
+            # A successful reply proves the model still answers with this key: renew its
+            # verification (and record streaming support when the reply was streamed).
             db.execute(
                 sa.text(
-                    "UPDATE credential_models SET streaming=true WHERE credential=:key AND model=:model AND EXISTS (SELECT FROM credentials WHERE id=:key AND owner=:owner AND sealed=:sealed)"
+                    "UPDATE credential_models SET verified=:now, streaming=streaming OR :streamed WHERE credential=:key AND model=:model AND EXISTS (SELECT FROM credentials WHERE id=:key AND owner=:owner AND sealed=:sealed)"
                 ),
                 {
+                    "now": int(time.time()),
+                    "streamed": streamed,
                     "key": turn.credential.id,
                     "model": turn.model,
                     "owner": turn.owner,

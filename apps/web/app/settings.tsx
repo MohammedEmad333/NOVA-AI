@@ -35,6 +35,26 @@ export default function Settings({ ar, keys, providers, busy, prefs, run, refres
     [selected, setSelected] = useState("openrouter"),
     [probe, setProbe] = useState<(Catalog & { id: string }) | null>(null);
   const ids = providers.map((p) => p.id);
+
+  // Verifies each eligible model in turn (one short request each) and reports the count.
+  async function verifyAll(id: string, models: string[]) {
+    let verified = 0,
+      failure = "";
+    for (const model of models) {
+      try {
+        await api("credentials/" + id + "/verify-model", "POST", { model });
+        verified++;
+      } catch (e) {
+        failure = e instanceof Error ? e.message : "service_unavailable";
+      }
+    }
+    await refresh();
+    setStatus(
+      verified
+        ? t("Verified " + verified + " of " + models.length + " models", "تم التحقق من " + verified + " من أصل " + models.length + " نماذج")
+        : failure,
+    );
+  }
   const activeProvider = edit?.provider ?? (ids.includes(selected) ? selected : ids[0] ?? "gemini");
 
   return (
@@ -51,7 +71,8 @@ export default function Settings({ ar, keys, providers, busy, prefs, run, refres
         <div className="page-title">
           <h1>{t("Provider credentials", "مفاتيح المزوّدين")}</h1>
           <p className="muted">
-            {t("Chat uses your own verified provider credentials.", "تستخدم المحادثة مفاتيح المزوّدين التي تحققتَ منها.")}
+            {t("Chat uses your own verified provider credentials.", "تستخدم المحادثة مفاتيح المزوّدين التي تحققتَ منها.")}{" "}
+            {t("New keys are verified automatically, and each reply renews its model's verification.", "يُتحقق من المفاتيح الجديدة تلقائيًا، وكل رد يجدد التحقق من نموذجه.")}
           </p>
         </div>
 
@@ -180,9 +201,16 @@ export default function Settings({ ar, keys, providers, busy, prefs, run, refres
                               ))}
                             </select>
                           </label>
-                          <button className="primary" disabled={busy}>
-                            {t("Verify model · sends a short request (up to 256 tokens)", "تحقق من النموذج · يرسل طلبًا قصيرًا (حتى 256 رمزًا)")}
-                          </button>
+                          <div className="actions">
+                            <button className="primary" disabled={busy}>
+                              {t("Verify model · sends a short request (up to 256 tokens)", "تحقق من النموذج · يرسل طلبًا قصيرًا (حتى 256 رمزًا)")}
+                            </button>
+                            {probe.verifiable_models.length > 1 && (
+                              <button type="button" disabled={busy} onClick={() => void run(() => verifyAll(probe.id, probe.verifiable_models))}>
+                                {t("Verify all", "تحقق من الكل")} ({probe.verifiable_models.length})
+                              </button>
+                            )}
+                          </div>
                         </form>
                       )}
                       <details>
@@ -214,7 +242,7 @@ export default function Settings({ ar, keys, providers, busy, prefs, run, refres
                 f = new FormData(form);
               void run(async () => {
                 const data = { label: f.get("label"), key: f.get("key") || undefined };
-                await api(
+                const saved = await api<{ id: string }>(
                   edit ? "credentials/" + edit.id : "credentials",
                   edit ? "PUT" : "POST",
                   edit ? data : { ...data, provider: f.get("provider") },
@@ -223,6 +251,13 @@ export default function Settings({ ar, keys, providers, busy, prefs, run, refres
                 setEdit(null);
                 setProbe(null);
                 await refresh();
+                // New key: list its models and verify every eligible one straight away.
+                const id = edit ? null : saved?.id;
+                if (id) {
+                  const result = await api<Catalog>("credentials/" + id + "/test", "POST");
+                  setProbe({ id, ...result });
+                  if (result.verifiable_models?.length) await verifyAll(id, result.verifiable_models);
+                }
               });
             }}
           >

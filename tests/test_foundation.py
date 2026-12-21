@@ -253,9 +253,19 @@ def test_inference(client, tenant, monkeypatch):
     assert client.post(path, json=args).json()["detail"] == "free_model_unavailable"
     with engine.begin() as db:
         db.execute(sql.text("UPDATE credential_models SET verified=0 WHERE credential=:id"), {"id": ident})
-    assert client.post(path, json=args).json()["detail"] == "model_verification_expired"
+    # An expired grant still fails closed when the live catalog no longer lists the model.
+    assert client.post(path, json=args).json()["detail"] == "free_model_unavailable"
+    # Listed again, the turn re-verifies the expired grant and its reply renews it.
+    discovered = True
+    assert client.post(path, json=args).json()["content"] == "hello"
+    with engine.connect() as db:
+        renewed = db.scalar(
+            sql.text("SELECT verified FROM credential_models WHERE credential=:id"), {"id": ident}
+        )
+    assert renewed > time.time() - 60
+    assert client.get("/api/models").json()[0]["id"] == model
     usage = client.get("/api/usage").json()
-    assert len(usage) == 4
+    assert len(usage) == 5
     ok = next(r for r in usage if r["status"] == "ok")
     assert (ok["input_tokens"], ok["output_tokens"]) == (3, 2)
     assert all(r["owner"] == tenant and r["provider"] == "openrouter" for r in usage)

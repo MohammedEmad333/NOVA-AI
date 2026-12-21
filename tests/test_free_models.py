@@ -1,6 +1,6 @@
 import pytest
 from fastapi import HTTPException
-from nova import eligibility
+from nova import eligibility, free_models
 from nova.free_models import MAX_FREE_ATTEMPTS, classify_free_model
 
 
@@ -106,3 +106,12 @@ def test_verification_budget_leaves_room_for_reasoning():
     from nova.free_models import VERIFY_MAX_TOKENS
 
     assert 256 <= VERIFY_MAX_TOKENS <= 1024
+
+
+def test_grant_days_defaults_to_a_week_and_is_bounded():
+    assert free_models.grant_days(None) == 7
+    assert free_models.grant_days("not-a-number") == 7
+    assert free_models.grant_days("0") == 1
+    assert free_models.grant_days("14") == 14
+    assert free_models.grant_days("365") == 30
+    assert free_models.MODEL_GRANT_TTL == 7 * 86400

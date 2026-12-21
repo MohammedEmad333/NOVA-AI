@@ -801,7 +801,7 @@ def models(credential_id: str | None = None, user=Depends(current)):
             CASE WHEN c.provider='cloudflare' THEN 'account_id:token' ELSE 'api_key' END AS credential_type
             FROM models m JOIN credential_models cm ON cm.model=m.id JOIN credentials c ON c.id=cm.credential
             JOIN providers p ON p.id=c.provider WHERE c.owner=:owner AND p.enabled AND m.available AND m.provider=c.provider
-            AND m.pricing='free' AND cm.verified>:cutoff AND (CAST(:key AS text) IS NULL OR c.id=:key)
+            AND m.pricing='free' AND (CAST(:key AS text) IS NULL OR c.id=:key)
             AND (c.provider IN ('openrouter','zai') OR (
                 c.provider='gemini' AND EXISTS (
                     SELECT 1 FROM google_cloud_links g WHERE g.credential=c.id AND g.owner=c.owner
@@ -809,7 +809,7 @@ def models(credential_id: str | None = None, user=Depends(current)):
                 )
             ))
             ORDER BY m.remote_id,c.id""").bindparams(
-                owner=user.id, key=credential_id, cutoff=now() - free_models.MODEL_GRANT_TTL
+                owner=user.id, key=credential_id
             ),
         )
     visible = []
