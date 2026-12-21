@@ -103,3 +103,10 @@ def test_env_update_helper_rejects_duplicate_keys_without_partial_write(tmp_path
     assert result.returncode != 0
     assert "duplicate existing environment key" in result.stderr
     assert env_file.read_text(encoding="utf-8") == original
+
+
+def test_ingress_forwards_public_host_for_google_callback():
+    # Without it the Google OAuth callback fails with google_cloud_redirect_invalid
+    # behind a Cloudflare Tunnel, which does not add X-Forwarded-Host.
+    source = (ROOT / "infrastructure/ingress/nginx.conf").read_text()
+    assert "proxy_set_header X-Forwarded-Host $host;" in source

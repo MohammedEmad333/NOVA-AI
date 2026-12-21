@@ -181,6 +181,8 @@ The site is not publicly routed until the separate Caddy and DNS steps below are
 
 ## 8. Caddy and DNS are separate approved changes
 
+The live Yalla host currently serves nova-ai.edubridge.win through a Cloudflare Tunnel (cloudflared service), not through Caddy. The NOVA ingress sets X-Forwarded-Host from Host itself, so the Google OAuth callback host check works on either path. After changing infrastructure/ingress/nginx.conf, recreate only the ingress (`up -d --no-deps --force-recreate ingress`): the file is a single-file bind mount, so a git pull alone leaves the container reading the old copy.
+
 The proposed site block is infrastructure/caddy/nova-ai.caddy. It routes /api/* to 127.0.0.1:8201 and all other paths to 127.0.0.1:8200. Generate and inspect a zero-context diff against the live Caddyfile locally. Validate the complete candidate with the same Caddy version, modules, environment and import paths. The live file may contain other sites and must never be replaced.
 
 ~~~sh
