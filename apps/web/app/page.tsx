@@ -229,7 +229,7 @@ export default function Home() {
               });
             }}>
               <label>{t("Eligible models", "النماذج المؤهلة")}<select name="model">{probe.verifiable_models.map(m => <option key={m}>{m}</option>)}</select></label>
-              <button disabled={busy}>{t("Verify model · sends a short request (up to 32 tokens)", "تحقق من النموذج · يرسل طلبًا قصيرًا (حتى 32 رمزًا)")}</button>
+              <button disabled={busy}>{t("Verify model · sends a short request (up to 256 tokens)", "تحقق من النموذج · يرسل طلبًا قصيرًا (حتى 256 رمزًا)")}</button>
             </form>}
           </>}
           <form
