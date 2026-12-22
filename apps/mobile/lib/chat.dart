@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/material.dart' as fm show ThemeData, Typography;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
@@ -366,8 +365,9 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  // flutter_markdown_plus reads Flutter's own Material theme, which this app
-  // does not install, so build its style sheet from NOVA's theme instead.
+  // flutter_markdown_plus falls back to Flutter's own Material theme, which this
+  // app does not install (light text in dark mode), so pass NOVA's colours. The
+  // package merges this over its fallback, so unset fields keep their defaults.
   MarkdownStyleSheet markdownStyle(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -376,18 +376,20 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
       fontSize: 15,
       height: 1.45,
     );
-    return MarkdownStyleSheet.fromTheme(
-      fm.ThemeData(
-        brightness: theme.brightness,
-        textTheme: fm.Typography.englishLike2021,
-      ),
-    ).copyWith(
+    return MarkdownStyleSheet(
       p: body,
       listBullet: body,
       tableBody: body,
       h1: body.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
       h2: body.copyWith(fontSize: 19, fontWeight: FontWeight.w700),
       h3: body.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
+      h4: body.copyWith(fontSize: 16, fontWeight: FontWeight.w600),
+      h5: body.copyWith(fontWeight: FontWeight.w600),
+      h6: body.copyWith(fontWeight: FontWeight.w600),
+      blockquote: body,
+      img: body,
+      checkbox: body.copyWith(color: scheme.primary),
+      tableHead: body.copyWith(fontWeight: FontWeight.w600),
       a: body.copyWith(
         color: scheme.primary,
         decoration: TextDecoration.underline,
