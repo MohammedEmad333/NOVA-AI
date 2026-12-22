@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api.dart';
 import 'chat.dart';
 import 'prefs.dart';
+import 'session.dart';
 import 'provider_status.dart';
 import 'settings.dart';
 import 'theme.dart';
@@ -49,15 +50,59 @@ class _Nova extends State<Nova> {
 }
 
 class Home extends StatefulWidget {
-  const Home({super.key});
+  final Api? api;
+  const Home({super.key, this.api});
   @override
   State<Home> createState() => _Home();
 }
 
 class _Home extends State<Home> {
-  final api = Api();
+  late final api = widget.api ?? Api();
   List<dynamic> keys = [];
-  bool signedIn = false;
+  bool signedIn = false, restoring = true;
+
+  @override
+  void initState() {
+    super.initState();
+    restore();
+  }
+
+  // Signs back in with the remembered token, then keeps the store in step.
+  Future<void> restore() async {
+    final saved = await SessionStore.load();
+    var ok = false;
+    if (saved != null) {
+      api.token = saved;
+      try {
+        keys = await api.call('credentials');
+        ok = true;
+      } on HttpException {
+        ok = api.token != null; // A 401 clears the token; other errors keep it.
+      } catch (_) {
+        ok = true; // Offline: stay signed in, chat reloads when back online.
+      }
+      if (!ok) await SessionStore.clear();
+    }
+    api.onToken = (token) {
+      if (token != null) {
+        SessionStore.save(token);
+        return;
+      }
+      SessionStore.clear();
+      if (mounted && signedIn) {
+        setState(() {
+          signedIn = false;
+          keys = [];
+        });
+      }
+    };
+    if (mounted) {
+      setState(() {
+        signedIn = ok;
+        restoring = false;
+      });
+    }
+  }
 
   Future<void> loadKeys() async {
     try {
@@ -85,6 +130,9 @@ class _Home extends State<Home> {
   @override
   Widget build(BuildContext context) {
     final prefs = NovaPrefs.of(context);
+    if (restoring) {
+      return const Scaffold(body: Center(child: NovaLogo(size: 64)));
+    }
     if (!signedIn) {
       return AuthPage(
         api: api,

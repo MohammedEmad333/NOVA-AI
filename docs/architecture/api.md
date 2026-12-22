@@ -2,7 +2,7 @@
 
 The contract snapshot is [openapi.json](../../packages/shared-types/openapi.json). Running FastAPI serves it at /api/openapi.json with interactive documentation at /api/docs. Export using `PYTHONPATH=services/api python packages/shared-types/export.py` with DATABASE_URL and REDIS_URL configured. CI checks snapshot drift.
 
-Send JSON and X-Nova-Request: 1 on mutations. Browser requests must originate from PUBLIC_ORIGIN. A successful POST /api/sessions sets the cookie. Android uses POST /api/mobile/sessions and Authorization: Bearer on subsequent requests. DELETE /api/sessions revokes the current token.
+Send JSON and X-Nova-Request: 1 on mutations. Browser requests must originate from PUBLIC_ORIGIN. A successful POST /api/sessions sets the cookie. Android uses POST /api/mobile/sessions (its `expires_in` is the session lifetime, 30 days by default) and Authorization: Bearer on subsequent requests; using a bearer session renews it at most once a day. DELETE /api/sessions revokes the current token.
 
 | Resource | Behavior |
 | --- | --- |

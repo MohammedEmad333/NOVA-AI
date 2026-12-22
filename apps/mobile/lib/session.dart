@@ -1,0 +1,31 @@
+import 'package:flutter/services.dart';
+
+/// The signed-in token, kept across restarts by MainActivity, encrypted with
+/// a key held in the Android Keystore. Failures (or tests, where the channel
+/// is missing) just mean "not remembered": the user signs in again.
+class SessionStore {
+  static const _channel = MethodChannel('nova/session');
+
+  static Future<String?> load() async {
+    try {
+      // Never wait long on startup: without an answer, just sign in again.
+      return await _channel
+          .invokeMethod<String>('load')
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> save(String token) async {
+    try {
+      await _channel.invokeMethod<void>('save', {'token': token});
+    } catch (_) {}
+  }
+
+  static Future<void> clear() async {
+    try {
+      await _channel.invokeMethod<void>('clear');
+    } catch (_) {}
+  }
+}

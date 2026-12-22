@@ -88,6 +88,7 @@ services:
       NOVA_MASTER_KEY: ${NOVA_MASTER_KEY:?set NOVA_MASTER_KEY}
       GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
       NOVA_MODEL_GRANT_DAYS: ${NOVA_MODEL_GRANT_DAYS:-7}
+      NOVA_MOBILE_SESSION_DAYS: ${NOVA_MOBILE_SESSION_DAYS:-30}
     healthcheck:
       test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/ready',timeout=3)"]
       interval: 15s

@@ -226,12 +226,40 @@ def token_for(req):
     )
 
 
+def mobile_session_days(value):
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        return 30
+    return max(1, min(days, 90))
+
+
+WEB_SESSION_TTL = 86400
+# Phone sessions use a bearer token kept in the Android Keystore. They last
+# longer and slide forward while the app is used, so people stay signed in.
+MOBILE_SESSION_TTL = (
+    mobile_session_days(os.environ.get("NOVA_MOBILE_SESSION_DAYS", "30")) * 86400
+)
+
+
+def renew_mobile_session(token, expires):
+    # At most one write a day: only when a day of the window has been used.
+    if expires - now() > MOBILE_SESSION_TTL - 86400:
+        return
+    with engine.begin() as db:
+        db.execute(
+            s.sessions.update()
+            .where(s.sessions.c.id == digest(token), s.sessions.c.expires > now())
+            .values(expires=now() + MOBILE_SESSION_TTL)
+        )
+
+
 def current(req: Request):
     token = token_for(req)
     with engine.connect() as db:
         user = (
             db.execute(
-                sql.select(s.users.c.id, s.users.c.role)
+                sql.select(s.users.c.id, s.users.c.role, s.sessions.c.expires)
                 .join(s.sessions)
                 .where(
                     s.sessions.c.id == digest(token),
@@ -246,6 +274,8 @@ def current(req: Request):
     if not user:
         raise HTTPException(401, "login_required")
     limit("api", user.id, 180)
+    if req.headers.get("authorization", "").startswith("Bearer "):
+        renew_mobile_session(token, user.expires)
     return user
 
 
@@ -285,7 +315,7 @@ def register(body: Login, req: Request):
     return {"id": ident}
 
 
-def login(body, req):
+def login(body, req, ttl=WEB_SESSION_TTL):
     auth_limit(req, body.email)
     with engine.begin() as db:
         user = db.execute(
@@ -311,7 +341,7 @@ def login(body, req):
         )
         db.execute(
             s.sessions.insert().values(
-                id=digest(token), owner=user.id, expires=now() + 86400
+                id=digest(token), owner=user.id, expires=now() + ttl
             )
         )
         audit(db, user.id, "session.created")
@@ -323,7 +353,7 @@ def web_login(body: Login, req: Request, response: Response):
     response.set_cookie(
         cookie,
         login(body, req),
-        max_age=86400,
+        max_age=WEB_SESSION_TTL,
         secure=True,
         httponly=True,
         samesite="strict",
@@ -334,7 +364,10 @@ def web_login(body: Login, req: Request, response: Response):
 
 @app.post("/api/mobile/sessions")
 def mobile_login(body: Login, req: Request):
-    return {"token": login(body, req), "expires_in": 86400}
+    return {
+        "token": login(body, req, MOBILE_SESSION_TTL),
+        "expires_in": MOBILE_SESSION_TTL,
+    }
 
 
 @app.delete("/api/sessions")

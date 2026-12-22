@@ -52,7 +52,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
   List<dynamic> chats = [], messages = [], models = [];
   String? credential, model, id;
   String live = '', status = '', retry = '';
-  bool busy = false, automatic = true;
+  bool busy = false, automatic = true, loading = false;
   ChatStream? stream;
 
   bool get ar => NovaPrefs.maybeOf(context)?.ar ?? widget.ar;
@@ -115,6 +115,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
       final h = chat == null ? [] : await pages('conversations/$chat/messages');
       if (mounted && id == chat && credential == key) {
         setState(() {
+          loading = false;
           chats = c;
           models = m;
           messages = h;
@@ -124,6 +125,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
         toBottom();
       }
     } catch (_) {
+      loading = false;
       if (mounted)
         setState(() => status = t('Could not synchronize', 'تعذّرت المزامنة'));
     }
@@ -199,6 +201,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
 
   void newChat() => setState(() {
     id = null;
+    loading = false;
     messages = [];
     retry = '';
     status = '';
@@ -317,6 +320,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
                               setState(() {
                                 id = c['id'];
                                 messages = [];
+                                loading = true;
                                 retry = '';
                               });
                               load();
@@ -545,6 +549,9 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
         ),
       ),
       drawer: drawer(context),
+      onDrawerChanged: (open) {
+        if (open) FocusManager.instance.primaryFocus?.unfocus();
+      },
       body: SafeArea(
         child: Column(
           children: [
@@ -626,7 +633,9 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
             ),
             Divider(height: 1, color: scheme.outlineVariant),
             Expanded(
-              child: messages.isEmpty && !busy
+              child: loading && messages.isEmpty
+                  ? const Center(child: CircularProgressIndicator())
+                  : messages.isEmpty && !busy
                   ? ListView(
                       padding: const EdgeInsets.all(24),
                       children: [

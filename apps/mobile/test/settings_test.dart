@@ -6,6 +6,7 @@ import 'package:nova_ai/settings.dart';
 
 class FakeApi extends Api {
   final calls = <String>[];
+  List<dynamic> eligible = ['glm-4.7-flash', 'glm-4.5-flash'];
   List<dynamic> keys = [
     {
       'id': 'k',
@@ -45,7 +46,7 @@ class FakeApi extends Api {
     if (path.endsWith('/test')) {
       return {
         'models': ['glm-4.7-flash', 'glm-4.5-flash', 'glm-5'],
-        'verifiable_models': ['glm-4.7-flash', 'glm-4.5-flash'],
+        'verifiable_models': eligible,
         'billing_status': '',
       };
     }
@@ -114,5 +115,20 @@ void main() {
       ]),
     );
     expect(find.text('Verified 2 of 2 models'), findsOneWidget);
+  });
+
+  testWidgets('Test explains when no model can be verified', (tester) async {
+    final api = FakeApi()..eligible = [];
+    await tester.pumpWidget(host(api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Test'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Models returned 3 · none of them can be verified as free with this key',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Verify'), findsNothing);
   });
 }

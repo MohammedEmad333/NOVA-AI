@@ -81,6 +81,10 @@ class _SettingsPage extends State<SettingsPage> {
     testedBilling = r['billing_status'];
     chosen = verifiable.firstOrNull;
     status = '${t('Models returned', 'عدد النماذج')} ${discovered.length}';
+    if (verifiable.isEmpty) {
+      status +=
+          ' · ${t('none of them can be verified as free with this key', 'لا يمكن التحقق من أي منها كنموذج مجاني بهذا المفتاح')}';
+    }
   }
 
   // Verifies each eligible model in turn (one short request each).
@@ -154,7 +158,7 @@ class _SettingsPage extends State<SettingsPage> {
     IconData? icon,
     bool danger = false,
   }) {
-    final color = danger ? Theme.of(context).colorScheme.error : null;
+    final color = danger && !busy ? Theme.of(context).colorScheme.error : null;
     return OutlinedButton.icon(
       onPressed: busy ? null : () => run(task),
       icon: icon == null
