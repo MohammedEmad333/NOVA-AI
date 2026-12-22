@@ -16,4 +16,15 @@ void main() {
       TextDirection.rtl,
     );
   });
+
+  testWidgets('Theme button switches between light and dark', (tester) async {
+    await tester.pumpWidget(const Nova());
+    final before = Theme.of(tester.element(find.text('Sign in'))).brightness;
+    await tester.tap(find.byTooltip('Change theme'));
+    await tester.pumpAndSettle();
+    expect(
+      Theme.of(tester.element(find.text('Sign in'))).brightness,
+      isNot(before),
+    );
+  });
 }
