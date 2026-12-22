@@ -3,8 +3,18 @@ import 'dart:io';
 
 class Api {
   final String origin;
-  String? token;
+  String? _token;
   HttpClient? _client;
+
+  /// Called when the token changes (sign-in, sign-out, or a 401 clearing it).
+  void Function(String? token)? onToken;
+  String? get token => _token;
+  set token(String? value) {
+    if (value == _token) return;
+    _token = value;
+    onToken?.call(value);
+  }
+
   Api({
     this.origin = const String.fromEnvironment(
       'NOVA_ORIGIN',
@@ -91,9 +101,10 @@ class ChatStream {
       final res = await req.close().timeout(const Duration(seconds: 35));
       if (res.statusCode == 401) api.token = null;
       if (res.statusCode != 200) {
-        final body = await utf8.decoder.bind(res).join().timeout(
-          const Duration(seconds: 10),
-        );
+        final body = await utf8.decoder
+            .bind(res)
+            .join()
+            .timeout(const Duration(seconds: 10));
         throw HttpException(errorDetail(body, res.statusCode));
       }
       String event = '';
@@ -111,7 +122,8 @@ class ChatStream {
           done = true;
           fallbackAttempts = frame['fallback_attempts'] as int? ?? 0;
         }
-        if (event == 'error') throw HttpException(errorDetail(jsonEncode(frame), 502));
+        if (event == 'error')
+          throw HttpException(errorDetail(jsonEncode(frame), 502));
       }
       if (!done) throw const HttpException('Incomplete stream');
     } finally {

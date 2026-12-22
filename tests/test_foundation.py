@@ -337,10 +337,37 @@ def test_admin_registry_and_disablement(client, tenant):
 
 def test_mobile_bearer(client):
     _, data = account(client)
+    web = client.post("/api/sessions", json=data)
+    assert web.is_success
+    assert "Max-Age=86400" in web.headers["set-cookie"]
     result = client.post("/api/mobile/sessions", json=data)
     assert result.status_code == 200
+    assert result.json()["expires_in"] == 30 * 86400
+    token = result.json()["token"]
     client.cookies.clear()
-    client.headers["Authorization"] = "Bearer " + result.json()["token"]
+    client.headers["Authorization"] = "Bearer " + token
     assert client.get("/api/providers").is_success
+    session = s.sessions.c.id == digest(token)
+    with engine.connect() as db:
+        fresh = db.execute(sql.select(s.sessions.c.expires).where(session)).scalar()
+    assert fresh >= int(time.time()) + 30 * 86400 - 60
+    # A session with a day left is pushed back to a full 30 days when used.
+    with engine.begin() as db:
+        db.execute(
+            s.sessions.update().where(session).values(expires=int(time.time()) + 86400)
+        )
+    assert client.get("/api/providers").is_success
+    with engine.connect() as db:
+        renewed = db.execute(sql.select(s.sessions.c.expires).where(session)).scalar()
+    assert renewed >= int(time.time()) + 30 * 86400 - 60
     assert client.delete("/api/sessions").is_success
     assert client.get("/api/providers").status_code == 401
+
+
+def test_mobile_session_days_defaults_to_a_month_and_is_bounded():
+    from nova.main import mobile_session_days
+
+    assert mobile_session_days("30") == 30
+    assert mobile_session_days("0") == 1
+    assert mobile_session_days("365") == 90
+    assert mobile_session_days("soon") == 30
