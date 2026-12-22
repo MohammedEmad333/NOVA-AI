@@ -4,6 +4,7 @@ import 'dart:io';
 class Api {
   final String origin;
   String? token;
+  HttpClient? _client;
   Api({
     this.origin = const String.fromEnvironment(
       'NOVA_ORIGIN',
@@ -17,7 +18,9 @@ class Api {
   ]) async {
     final uri = Uri.parse('$origin/api/$path');
     if (uri.scheme != 'https') throw StateError('HTTPS required');
-    final client = HttpClient()
+    // One shared client keeps the TLS connection alive between requests;
+    // a new handshake per call made opening a conversation take seconds.
+    final client = _client ??= HttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
     try {
       final req = await client.openUrl(method, uri);
@@ -39,8 +42,13 @@ class Api {
         throw HttpException(errorDetail(body, res.statusCode));
       }
       return body.isEmpty ? null : jsonDecode(body);
-    } finally {
+    } on HttpException {
+      rethrow; // An error reply; the connection itself is fine.
+    } catch (_) {
+      // Drop a client whose connection failed so the next call starts fresh.
+      if (identical(_client, client)) _client = null;
       client.close(force: true);
+      rethrow;
     }
   }
 }
