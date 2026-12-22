@@ -78,4 +78,31 @@ void main() {
     expect(stored, 'fresh');
     expect(calls, containsAllInOrder(['load', 'save']));
   });
+
+  testWidgets('Language and theme are restored and saved', (tester) async {
+    final saved = <String, String?>{'language': 'ar', 'theme': 'dark'};
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('nova/prefs'), (
+          call,
+        ) async {
+          if (call.method == 'load') return saved;
+          saved
+            ..['language'] = call.arguments['language'] as String
+            ..['theme'] = call.arguments['theme'] as String;
+          return null;
+        });
+    stored = null;
+    await tester.pumpWidget(const Nova());
+    await tester.pumpAndSettle();
+    expect(find.text('دخول'), findsOneWidget);
+    expect(
+      Theme.of(tester.element(find.text('دخول'))).brightness,
+      Brightness.dark,
+    );
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Change theme'));
+    await tester.pumpAndSettle();
+    expect(saved, {'language': 'en', 'theme': 'light'});
+  });
 }
