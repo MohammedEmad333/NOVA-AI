@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
@@ -96,22 +94,12 @@ class _Home extends State<Home> {
     restore();
   }
 
-  // Signs back in with the remembered token, then keeps the store in step.
+  // Signs back in with the remembered token and opens chat straight away;
+  // keys load in the background. If the server rejects the token (401), the
+  // client clears it and onToken below returns to the sign-in screen.
   Future<void> restore() async {
     final saved = await SessionStore.load();
-    var ok = false;
-    if (saved != null) {
-      api.token = saved;
-      try {
-        keys = await api.call('credentials');
-        ok = true;
-      } on HttpException {
-        ok = api.token != null; // A 401 clears the token; other errors keep it.
-      } catch (_) {
-        ok = true; // Offline: stay signed in, chat reloads when back online.
-      }
-      if (!ok) await SessionStore.clear();
-    }
+    if (saved != null) api.token = saved;
     api.onToken = (token) {
       if (token != null) {
         SessionStore.save(token);
@@ -125,12 +113,12 @@ class _Home extends State<Home> {
         });
       }
     };
-    if (mounted) {
-      setState(() {
-        signedIn = ok;
-        restoring = false;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      signedIn = saved != null;
+      restoring = false;
+    });
+    if (saved != null) await loadKeys();
   }
 
   Future<void> loadKeys() async {
@@ -214,7 +202,7 @@ class _AuthPage extends State<AuthPage> {
     });
     try {
       await task();
-    } on HttpException catch (error) {
+    } on ApiException catch (error) {
       status = providerStatus(error.message, ar);
     } catch (_) {
       status = t(

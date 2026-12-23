@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
@@ -116,6 +115,9 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
       if (mounted && id == chat && credential == key) {
         setState(() {
           loading = false;
+          // A later successful sync clears an earlier sync failure.
+          if (status == t('Could not synchronize', 'تعذّرت المزامنة'))
+            status = '';
           chats = c;
           models = m;
           messages = h;
@@ -181,7 +183,7 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
           retry = text;
           status = active.stopped
               ? t('Stopped', 'تم الإيقاف')
-              : error is HttpException
+              : error is ApiException
               ? providerStatus(error.message, ar)
               : t('Response interrupted', 'توقف الرد');
         });
@@ -226,7 +228,10 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
     );
     if (ok != true || id == null) return;
     try {
+      final deleted = id;
       await widget.api.call('conversations/$id', 'DELETE');
+      // Drop it from the list now; the reload below can be slow.
+      chats = chats.where((c) => c['id'] != deleted).toList();
       newChat();
       await load();
     } catch (_) {

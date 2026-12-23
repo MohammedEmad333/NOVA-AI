@@ -28,6 +28,23 @@ class Api {
   ]) async {
     final uri = Uri.parse('$origin/api/$path');
     if (uri.scheme != 'https') throw StateError('HTTPS required');
+    try {
+      return await _send(method, uri, data);
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      // A kept-alive connection can go stale while Android freezes the app in
+      // the background. Reads are safe to repeat once on a fresh connection.
+      if (method != 'GET') rethrow;
+      return _send(method, uri, data);
+    }
+  }
+
+  Future<dynamic> _send(
+    String method,
+    Uri uri,
+    Map<String, dynamic>? data,
+  ) async {
     // One shared client keeps the TLS connection alive between requests;
     // a new handshake per call made opening a conversation take seconds.
     final client = _client ??= HttpClient()
@@ -49,18 +66,25 @@ class Api {
           .timeout(const Duration(seconds: 10));
       if (res.statusCode >= 300) {
         if (res.statusCode == 401) token = null;
-        throw HttpException(errorDetail(body, res.statusCode));
+        throw ApiException(errorDetail(body, res.statusCode));
       }
       return body.isEmpty ? null : jsonDecode(body);
-    } on HttpException {
+    } on ApiException {
       rethrow; // An error reply; the connection itself is fine.
     } catch (_) {
-      // Drop a client whose connection failed so the next call starts fresh.
+      // Anything else (including dart:io's HttpException for a connection
+      // closed mid-request) means the connection is unusable: drop it.
       if (identical(_client, client)) _client = null;
       client.close(force: true);
       rethrow;
     }
   }
+}
+
+/// An error reply from the API, carrying its `detail` code. Kept distinct from
+/// dart:io's own HttpException, which also reports broken connections.
+class ApiException extends HttpException {
+  const ApiException(super.message);
 }
 
 String errorDetail(String body, int status) {
@@ -105,7 +129,7 @@ class ChatStream {
             .bind(res)
             .join()
             .timeout(const Duration(seconds: 10));
-        throw HttpException(errorDetail(body, res.statusCode));
+        throw ApiException(errorDetail(body, res.statusCode));
       }
       String event = '';
       bool done = false;
@@ -123,7 +147,7 @@ class ChatStream {
           fallbackAttempts = frame['fallback_attempts'] as int? ?? 0;
         }
         if (event == 'error')
-          throw HttpException(errorDetail(jsonEncode(frame), 502));
+          throw ApiException(errorDetail(jsonEncode(frame), 502));
       }
       if (!done) throw const HttpException('Incomplete stream');
     } finally {
