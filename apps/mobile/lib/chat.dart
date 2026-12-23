@@ -34,12 +34,17 @@ class ChatPage extends StatefulWidget {
   final List<dynamic> keys;
   final bool ar;
   final Future<void> Function()? onSettings;
+
+  /// False while the key list is still loading, so the "add a key" prompt
+  /// does not flash for people who have keys.
+  final bool keysLoaded;
   const ChatPage({
     super.key,
     required this.api,
     required this.keys,
     required this.ar,
     this.onSettings,
+    this.keysLoaded = true,
   });
   @override
   State<ChatPage> createState() => _ChatPage();
@@ -665,7 +670,8 @@ class _ChatPage extends State<ChatPage> with WidgetsBindingObserver {
                             textAlign: TextAlign.center,
                             style: TextStyle(color: scheme.onSurfaceVariant),
                           ),
-                        if (widget.keys.isEmpty &&
+                        if (widget.keysLoaded &&
+                            widget.keys.isEmpty &&
                             widget.onSettings != null) ...[
                           const SizedBox(height: 20),
                           Center(

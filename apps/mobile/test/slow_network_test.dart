@@ -114,7 +114,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.keys.isCompleted, isFalse);
     expect(find.text('Start a conversation'), findsOneWidget);
+    // No "add a key" prompt until we know there are no keys.
+    expect(find.text('Add a provider key'), findsNothing);
     api.keys.complete([]);
     await tester.pumpAndSettle();
+    expect(find.text('Add a provider key'), findsOneWidget);
   });
 }
