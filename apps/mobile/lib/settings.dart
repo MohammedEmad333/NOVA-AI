@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,7 +59,7 @@ class _SettingsPage extends State<SettingsPage> {
     });
     try {
       await task();
-    } on HttpException catch (error) {
+    } on ApiException catch (error) {
       status = providerStatus(error.message, ar);
     } catch (_) {
       status = t(
@@ -97,7 +95,7 @@ class _SettingsPage extends State<SettingsPage> {
           'model': model,
         });
         verified++;
-      } on HttpException catch (error) {
+      } on ApiException catch (error) {
         failure = providerStatus(error.message, ar);
       }
     }
