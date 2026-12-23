@@ -8,10 +8,12 @@ class SessionStore {
 
   static Future<String?> load() async {
     try {
-      // Never wait long on startup: without an answer, just sign in again.
+      // The answer comes from the phone itself, but a cold start while the
+      // phone is locked or busy can take seconds (2 s once signed a user out).
+      // The limit only guards against a hang; the splash shows meanwhile.
       return await _channel
           .invokeMethod<String>('load')
-          .timeout(const Duration(seconds: 2));
+          .timeout(const Duration(seconds: 15));
     } catch (_) {
       return null;
     }

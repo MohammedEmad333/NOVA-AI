@@ -86,7 +86,7 @@ class Home extends StatefulWidget {
 class _Home extends State<Home> {
   late final api = widget.api ?? Api();
   List<dynamic> keys = [];
-  bool signedIn = false, restoring = true;
+  bool signedIn = false, restoring = true, keysLoaded = false;
 
   @override
   void initState() {
@@ -124,7 +124,12 @@ class _Home extends State<Home> {
   Future<void> loadKeys() async {
     try {
       final k = await api.call('credentials');
-      if (mounted) setState(() => keys = k);
+      if (mounted) {
+        setState(() {
+          keys = k;
+          keysLoaded = true;
+        });
+      }
     } catch (_) {}
   }
 
@@ -162,6 +167,7 @@ class _Home extends State<Home> {
     return ChatPage(
       api: api,
       keys: keys,
+      keysLoaded: keysLoaded,
       ar: prefs.ar,
       onSettings: openSettings,
     );
