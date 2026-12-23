@@ -74,6 +74,30 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val session = SessionStore(applicationContext)
+        // Language and theme: not secret, plain app-private preferences.
+        val prefs = applicationContext.getSharedPreferences("nova_prefs", Context.MODE_PRIVATE)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nova/prefs")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "load" -> result.success(
+                        mapOf(
+                            "language" to prefs.getString("language", null),
+                            "theme" to prefs.getString("theme", null),
+                        ),
+                    )
+                    "save" -> {
+                        val language = call.argument<String>("language")
+                        val theme = call.argument<String>("theme")
+                        if (language !in setOf("en", "ar") || theme !in setOf("system", "light", "dark")) {
+                            result.error("invalid_prefs", null, null)
+                        } else {
+                            prefs.edit().putString("language", language).putString("theme", theme).apply()
+                            result.success(null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nova/session")
             .setMethodCallHandler { call, result ->
                 try {

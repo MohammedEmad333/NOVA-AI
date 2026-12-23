@@ -11,6 +11,12 @@ void main() {
           const MethodChannel('nova/session'),
           (call) async => null,
         );
+    // No saved language or theme.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('nova/prefs'),
+          (call) async => null,
+        );
   });
 
   testWidgets('Login opens in English and switches to Arabic RTL', (

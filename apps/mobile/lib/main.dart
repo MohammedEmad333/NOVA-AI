@@ -19,8 +19,31 @@ class Nova extends StatefulWidget {
 }
 
 class _Nova extends State<Nova> {
-  bool ar = false;
+  // Until a choice is saved, follow the phone's language and theme.
+  bool ar =
+      WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'ar';
   ThemeMode mode = ThemeMode.system;
+
+  @override
+  void initState() {
+    super.initState();
+    restorePrefs();
+  }
+
+  Future<void> restorePrefs() async {
+    final saved = await PrefsStore.load();
+    if (!mounted) return;
+    setState(() {
+      if (saved.language != null) ar = saved.language == 'ar';
+      mode = switch (saved.theme) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => mode,
+      };
+    });
+  }
+
+  void savePrefs() => PrefsStore.save(ar ? 'ar' : 'en', mode.name);
 
   void toggleTheme() {
     final systemDark =
@@ -29,12 +52,18 @@ class _Nova extends State<Nova> {
     final dark =
         mode == ThemeMode.dark || (mode == ThemeMode.system && systemDark);
     setState(() => mode = dark ? ThemeMode.light : ThemeMode.dark);
+    savePrefs();
+  }
+
+  void toggleLanguage() {
+    setState(() => ar = !ar);
+    savePrefs();
   }
 
   @override
   Widget build(BuildContext context) => NovaPrefs(
     ar: ar,
-    toggleLanguage: () => setState(() => ar = !ar),
+    toggleLanguage: toggleLanguage,
     toggleTheme: toggleTheme,
     child: MaterialApp(
       title: 'NOVA AI',

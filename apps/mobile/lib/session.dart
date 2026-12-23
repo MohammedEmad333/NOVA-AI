@@ -29,3 +29,29 @@ class SessionStore {
     } catch (_) {}
   }
 }
+
+/// Language ('en' or 'ar') and theme ('system', 'light' or 'dark'), kept
+/// between launches. Missing or unreadable values fall back to defaults.
+class PrefsStore {
+  static const _channel = MethodChannel('nova/prefs');
+
+  static Future<({String? language, String? theme})> load() async {
+    try {
+      final map = await _channel
+          .invokeMapMethod<String, String?>('load')
+          .timeout(const Duration(seconds: 2));
+      return (language: map?['language'], theme: map?['theme']);
+    } catch (_) {
+      return (language: null, theme: null);
+    }
+  }
+
+  static Future<void> save(String language, String theme) async {
+    try {
+      await _channel.invokeMethod<void>('save', {
+        'language': language,
+        'theme': theme,
+      });
+    } catch (_) {}
+  }
+}
